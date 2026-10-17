@@ -437,22 +437,26 @@ class ShedScanner:
         if not hit or hit["score"] <= settings.shed_scan_hit_threshold:
             return ts
 
+        # Every hit is logged (so shed sessions can see first/last sighting);
+        # the cooldown now only debounces the side effects below.
         last_created = await run_in_threadpool(get_last_shed_detection_created)
         now_ms = int(time.time() * 1000)
-        if last_created is not None and now_ms - last_created < settings.shed_scan_hit_cooldown_seconds * 1000:
-            return ts  # still within cooldown of the last logged hit -- he's probably just lingering
+        fresh = last_created is None or now_ms - last_created >= settings.shed_scan_hit_cooldown_seconds * 1000
 
         pan = tilt = None
-        try:
-            pan, tilt = await run_in_threadpool(_read_ptz_position)
-        except Exception as exc:  # noqa: BLE001 - best-effort only
-            log.debug("ptz_status read failed (non-fatal): %s", exc)
+        if fresh:  # skip the extra camera call while he's lingering
+            try:
+                pan, tilt = await run_in_threadpool(_read_ptz_position)
+            except Exception as exc:  # noqa: BLE001 - best-effort only
+                log.debug("ptz_status read failed (non-fatal): %s", exc)
 
         await run_in_threadpool(
             save_shed_detection, ts=ts, score=hit["score"], path=path,
             box=hit["box"], pan=pan, tilt=tilt,
         )
         log.info("shed detection logged: score=%.3f ts=%s", hit["score"], ts)
+        if not fresh:
+            return ts  # still lingering -- logged, but no repeat takeover/notify/yard search
         await _mirror_shed_sighting(ts, path)
 
         now = time.time()

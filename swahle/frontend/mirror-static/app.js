@@ -470,11 +470,29 @@
 
     if (!d.shed.length) shed.innerHTML = `<p class="empty">No shed-cam detections.</p>`;
     for (const s of d.shed) {
+      if (s.away_before_s != null) {
+        const away = document.createElement("div");
+        away.className = "cas-away";
+        away.textContent = `away ${fmtDur(s.away_before_s)}`;
+        shed.appendChild(away);
+      }
+      const kf = s.keyframes || {};
+      const single = s.frames === 1;
       const el = document.createElement("div");
       el.className = "cas-card";
       el.innerHTML = `
-        ${casThumb(s.image_url, "shed-cam detection")}
-        <div class="cas-meta">${clock(s.ts)} · score ${((s.score || 0) * 100).toFixed(0)}%</div>`;
+        <div class="cas-times">
+          <span class="cas-arrive">▲ ${clock(s.start)}</span>
+          ${single ? "" : `<span class="cas-arrow">→</span>
+          <span class="cas-depart">▼ ${clock(s.end)}</span>
+          <span class="cas-dur">${fmtDur(s.duration_s)}</span>`}
+        </div>
+        <div class="cas-meta">${s.frames} detection${single ? "" : "s"} · peak ${Math.round((s.peak_score || 0) * 100)}%</div>
+        <div class="cas-frames">
+          ${casThumb(kf.first, "first seen")}
+          ${single ? "" : casThumb(kf.peak, "clearest")}
+          ${single ? "" : casThumb(kf.last, "last seen")}
+        </div>`;
       shed.appendChild(el);
     }
   }
@@ -488,15 +506,92 @@
   /* ---------- lightbox (shared -- cassini thumbnails tap to full-size) ----------
      Delegated on #view (bound once) rather than re-wired per render, so it
      can't go stale across renderCassini() re-renders / date navigation. */
-  function showLightbox(url) {
-    $("#lightbox-img").src = url;
-    $("#lightbox").hidden = false;
+  const lb = $("#lightbox"), lbImg = $("#lightbox-img");
+  const LB_MAX = 6, LB_DBL_ZOOM = 2.5;
+  let lbScale = 1, lbX = 0, lbY = 0;
+  const lbPtrs = new Map();            // pointerId -> {x, y}
+  let lbPinch = null;                  // {dist, scale} at pinch start
+  let lbDrag = null;                   // {x, y, ox, oy} at pan start
+  let lbMoved = false, lbDownOnImg = false, lbLastTap = 0, lbTapTimer = null;
+
+  function lbApply() {
+    // Keep the image from being panned entirely off-screen.
+    const w = lbImg.clientWidth * lbScale, h = lbImg.clientHeight * lbScale;
+    const mx = Math.max(0, (w - innerWidth) / 2 + 80), my = Math.max(0, (h - innerHeight) / 2 + 80);
+    lbX = Math.max(-mx, Math.min(mx, lbX));
+    lbY = Math.max(-my, Math.min(my, lbY));
+    lbImg.style.transform = `translate(${lbX}px, ${lbY}px) scale(${lbScale})`;
   }
+  function lbReset() { lbScale = 1; lbX = lbY = 0; lbPtrs.clear(); lbPinch = lbDrag = null; lbApply(); }
+  function lbClose() { lb.hidden = true; lbReset(); }
+  // Zoom about a screen point so the spot under the finger stays put.
+  function lbZoomAt(cx, cy, next) {
+    next = Math.max(1, Math.min(LB_MAX, next));
+    const k = next / lbScale, ox = cx - innerWidth / 2, oy = cy - innerHeight / 2;
+    lbX = ox - (ox - lbX) * k; lbY = oy - (oy - lbY) * k;
+    lbScale = next;
+    if (lbScale === 1) lbX = lbY = 0;
+    lbApply();
+  }
+  function showLightbox(url) {
+    lbReset();
+    lbImg.src = url;
+    lb.hidden = false;
+  }
+  const lbDist = () => { const [a, b] = [...lbPtrs.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  const lbMid = () => { const [a, b] = [...lbPtrs.values()]; return [(a.x + b.x) / 2, (a.y + b.y) / 2]; };
+
+  lb.addEventListener("pointerdown", (e) => {
+    lb.setPointerCapture(e.pointerId);
+    if (lbPtrs.size === 0) lbDownOnImg = e.target === lbImg;
+    lbPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (lbPtrs.size === 1) { lbMoved = false; lbDrag = { x: e.clientX, y: e.clientY, ox: lbX, oy: lbY }; }
+    if (lbPtrs.size === 2) { lbPinch = { dist: lbDist(), scale: lbScale }; lbDrag = null; lbMoved = true; }
+  });
+  lb.addEventListener("pointermove", (e) => {
+    if (!lbPtrs.has(e.pointerId)) return;
+    lbPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (lbPtrs.size >= 2 && lbPinch) {
+      const [mx, my] = lbMid();
+      lbZoomAt(mx, my, lbPinch.scale * lbDist() / lbPinch.dist);
+    } else if (lbDrag) {
+      const dx = e.clientX - lbDrag.x, dy = e.clientY - lbDrag.y;
+      if (Math.hypot(dx, dy) > 8) lbMoved = true;
+      if (lbScale > 1) { lbX = lbDrag.ox + dx; lbY = lbDrag.oy + dy; lbApply(); }
+    }
+  });
+  function lbUp(e) {
+    if (!lbPtrs.has(e.pointerId)) return;
+    const wasTap = lbPtrs.size === 1 && !lbMoved && e.type === "pointerup";
+    lbPtrs.delete(e.pointerId);
+    lbPinch = null;
+    if (lbPtrs.size === 1) {            // pinch -> pan hand-off without a jump
+      const [p] = [...lbPtrs.values()];
+      lbDrag = { x: p.x, y: p.y, ox: lbX, oy: lbY };
+      return;
+    }
+    lbDrag = null;
+    if (!wasTap) return;
+    const now = Date.now();
+    if (now - lbLastTap < 300) {        // double-tap: toggle zoom
+      clearTimeout(lbTapTimer); lbLastTap = 0;
+      lbZoomAt(e.clientX, e.clientY, lbScale > 1 ? 1 : LB_DBL_ZOOM);
+      return;
+    }
+    lbLastTap = now;
+    const onImg = lbDownOnImg;
+    clearTimeout(lbTapTimer);
+    // Single tap: close, unless it landed on a zoomed image (then it's just a
+    // pause between pans/double-taps). Delayed so a double-tap can cancel it.
+    lbTapTimer = setTimeout(() => { if (!onImg || lbScale === 1) lbClose(); }, 300);
+  }
+  lb.addEventListener("pointerup", lbUp);
+  lb.addEventListener("pointercancel", lbUp);
+  lb.addEventListener("wheel", (e) => { e.preventDefault(); lbZoomAt(e.clientX, e.clientY, lbScale * (e.deltaY < 0 ? 1.2 : 1 / 1.2)); }, { passive: false });
   layers.view.addEventListener("click", (e) => {
     const t = e.target.closest("[data-full]");
     if (t) showLightbox(t.dataset.full);
   });
-  $("#lightbox").addEventListener("click", () => { $("#lightbox").hidden = true; });
 
   /* ---------- 5-day forecast ---------- */
   let forecastCache = null;   // last-seen days, survives view switches

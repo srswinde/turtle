@@ -164,6 +164,7 @@ class Settings(BaseSettings):
     shed_scan_hit_threshold: float = 0.45
     shed_scan_prompts: list[str] = ["a tortoise", "a turtle shell"]
     shed_scan_hit_cooldown_seconds: float = 300.0  # min gap between logged hits (avoid spam while he lingers)
+    shed_session_gap_seconds: float = 600.0     # gap between shed hits that starts a new visit
     shed_scan_daylight_start_hour: int = 8      # Arizona local time; matches the OWLv2 spot-mining window
     shed_scan_daylight_end_hour: int = 21
 

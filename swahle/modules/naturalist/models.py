@@ -252,6 +252,36 @@ def get_shed_detections_for_day(start_ms: int, end_ms: int) -> list[dict]:
         session.close()
 
 
+def shed_sessions(detections: list[dict], gap_seconds: float) -> list[dict]:
+    """Group time-ordered shed-cam hits into visits, like the hole-cam
+    sessionizer: a gap over ``gap_seconds`` starts a new session. Hits are
+    sparse (the scanner samples ~1 frame in 10 and OWLv2 misses some), so
+    ``start``/``end`` mean first/last *detected*, not true arrival/departure."""
+    sessions: list[dict] = []
+    for d in detections:
+        cur = sessions[-1] if sessions else None
+        if cur is None or d["ts"] - cur["end"] > gap_seconds * 1000:
+            cur = {"start": d["ts"], "end": d["ts"], "hits": [], "away_before_s": None}
+            if sessions:
+                cur["away_before_s"] = (d["ts"] - sessions[-1]["end"]) / 1000.0
+            sessions.append(cur)
+        cur["end"] = d["ts"]
+        cur["hits"].append(d)
+    out = []
+    for s in sessions:
+        hits = s.pop("hits")
+        peak = max(hits, key=lambda h: h["score"] or 0)
+        s.update(
+            duration_s=(s["end"] - s["start"]) / 1000.0,
+            frames=len(hits),
+            peak_score=peak["score"],
+            keyframes={"first": hits[0]["image_url"], "peak": peak["image_url"],
+                       "last": hits[-1]["image_url"]},
+        )
+        out.append(s)
+    return out
+
+
 def get_last_shed_detection_created() -> int | None:
     """Wall-clock time of the most recent logged hit, for cooldown gating."""
     session = SessionLocal()

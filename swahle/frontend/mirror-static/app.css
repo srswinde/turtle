@@ -238,10 +238,6 @@ body { transition: filter 1.4s ease; }
 .cas-badge.pending, .cas-badge.scanning { background: rgba(224,165,61,.2); color: #e0a53d; }
 .cas-badge.miss { background: #262626; opacity: .6; }
 
-/* shed column: no times/exit info, just a thumbnail + timestamp per card */
-#cassini-shed .cas-card { display: flex; align-items: center; gap: 20px; padding: 18px 24px; }
-#cassini-shed .cas-meta { margin-top: 0; font-size: 22px; }
-
 /* forecast -- panel is a fixed 1920x1080 (checked via wlr-randr on the pi), so
    this is sized against that directly rather than left to wrap/scroll.
    5 tiles at 220px + 24px gaps = 1196px, well inside #view's ~1824px content
@@ -296,7 +292,11 @@ body { transition: filter 1.4s ease; }
   display: flex; align-items: center; justify-content: center;
 }
 #lightbox[hidden] { display: none !important; }
-#lightbox img { max-width: 94vw; max-height: 94vh; border-radius: 12px; }
+#lightbox { touch-action: none; user-select: none; -webkit-user-select: none; overflow: hidden; }
+#lightbox img {
+  width: 98vw; height: 98vh; object-fit: contain; border-radius: 12px;
+  touch-action: none; transform-origin: center center; will-change: transform;
+}
 
 /* --- hotspot + status --- */
 #hotspot { position: fixed; left: 0; top: 0; width: 120px; height: 120px; z-index: 9; }

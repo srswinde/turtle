@@ -13,11 +13,13 @@ from __future__ import annotations
 import datetime as dt
 from zoneinfo import ZoneInfo
 
+from app.settings import settings
 from modules.naturalist.models import (
     get_departures_for_day,
     get_session_checks_for_day,
     get_shed_detections_for_day,
     get_sightings_for_day,
+    shed_sessions,
 )
 from modules.naturalist.sessionize import _day_bounds_ms, day_sessions
 
@@ -51,6 +53,7 @@ def day_view(date_str: str | None) -> dict:
     shed = get_shed_detections_for_day(start_ms, end_ms)
     for d in shed:
         d["image_url"] = rewrite(d.get("image_url"))
+    shed = shed_sessions(shed, settings.shed_session_gap_seconds)
 
     return {
         "date": day.isoformat(),
