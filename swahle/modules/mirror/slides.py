@@ -52,10 +52,19 @@ def _candidate_rows() -> list[dict]:
             session.query(shed_detection.ts, shed_detection.score, shed_detection.path)
             .filter(shed_detection.ts >= cutoff)
             .order_by(shed_detection.score.desc())
-            .limit(settings.mirror_slide_pool_size * 3)
+            .limit(settings.mirror_slide_pool_size * 12)
             .all()
         )
-        return [{"ts": r.ts, "score": r.score, "path": r.path} for r in rows if r.path]
+        # Every scanner hit is logged now, so one long visit yields many
+        # near-identical frames. Keep only the best-scoring frame per visit
+        # (rows are score-descending, so the first seen in a visit wins).
+        gap_ms = settings.shed_session_gap_seconds * 1000
+        picked: list[dict] = []
+        for r in rows:
+            if not r.path or any(abs(r.ts - p["ts"]) <= gap_ms for p in picked):
+                continue
+            picked.append({"ts": r.ts, "score": r.score, "path": r.path})
+        return picked[: settings.mirror_slide_pool_size * 3]
     finally:
         session.close()
 

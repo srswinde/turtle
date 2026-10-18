@@ -294,8 +294,18 @@ body { transition: filter 1.4s ease; }
 #lightbox[hidden] { display: none !important; }
 #lightbox { touch-action: none; user-select: none; -webkit-user-select: none; overflow: hidden; }
 #lightbox img {
-  width: 98vw; height: 98vh; object-fit: contain; border-radius: 12px;
+  width: 84vw; height: 82vh; object-fit: contain; border-radius: 12px;
   touch-action: none; transform-origin: center center; will-change: transform;
+}
+
+#lightbox-close {
+  position: fixed; top: 22px; right: 26px; z-index: 21; width: 84px; height: 84px;
+  border-radius: 50%; border: 2px solid rgba(255,255,255,.55); background: rgba(40,40,40,.85);
+  color: #fff; font-size: 44px; line-height: 1; cursor: pointer; touch-action: manipulation;
+}
+#lightbox-hint {
+  position: fixed; left: 0; right: 0; bottom: 18px; z-index: 21; text-align: center;
+  font-size: 22px; opacity: .55; pointer-events: none;
 }
 
 /* --- hotspot + status --- */

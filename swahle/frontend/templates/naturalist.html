@@ -197,19 +197,24 @@
         </div></div>`;
     }
 
-    function renderShedToday(detections) {
+    function renderShedToday(sessions) {
       const el = $('shedToday');
-      if (!detections || !detections.length) {
+      if (!sessions || !sessions.length) {
         el.innerHTML = '<div class="shedtoday"><h2>🐢→🏚 Shed-cam sightings today</h2>'
           + '<p class="empty" style="padding:.5rem 0;">No shed-cam sightings yet.</p></div>';
         return;
       }
-      const items = detections.map((d) => `<li>
-          ${d.image_url ? `<img class="shedshot" loading="lazy" src="${d.image_url}" alt="shed-cam sighting" data-full="${d.image_url}">` : ''}
-          <span class="time">${fmtClock(d.ts)}</span>
-          <span class="conf">conf ${Math.round(d.score*100)}%</span>
-        </li>`).join('');
-      el.innerHTML = `<div class="shedtoday"><h2>🐢→🏚 Shed-cam sightings today (${detections.length})</h2>
+      const shot = (u, alt) => u ? `<img class="shedshot" loading="lazy" src="${u}" alt="${alt}" data-full="${u}">` : '';
+      const items = sessions.map((s) => {
+        const kf = s.keyframes || {};
+        const single = s.frames === 1;
+        return `<li>
+          ${shot(kf.first, 'first seen')}${single ? '' : shot(kf.last, 'last seen')}
+          <span class="time">${fmtClock(s.start)}${single ? '' : ' → ' + fmtClock(s.end)}</span>
+          <span class="conf">${single ? '' : fmtDur(s.duration_s) + ' · '}${s.frames} hit${single ? '' : 's'} · peak ${Math.round((s.peak_score || 0)*100)}%</span>
+        </li>`;
+      }).join('');
+      el.innerHTML = `<div class="shedtoday"><h2>🐢→🏚 Shed-cam visits today (${sessions.length})</h2>
         <ul>${items}</ul></div>`;
       el.querySelectorAll('img[data-full]').forEach(img =>
         img.addEventListener('click', () => {
@@ -219,7 +224,7 @@
 
     function render(data) {
       llmReady = !!data.llm_ready;
-      renderShedToday(data.shed_detections);
+      renderShedToday(data.shed_sessions);
       const t = data.totals;
       $('totals').innerHTML = t.session_count
         ? stat('Sessions', t.session_count)

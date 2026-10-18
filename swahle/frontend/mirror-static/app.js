@@ -541,7 +541,9 @@
   const lbDist = () => { const [a, b] = [...lbPtrs.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
   const lbMid = () => { const [a, b] = [...lbPtrs.values()]; return [(a.x + b.x) / 2, (a.y + b.y) / 2]; };
 
+  $("#lightbox-close").addEventListener("click", lbClose);
   lb.addEventListener("pointerdown", (e) => {
+    if (e.target.id === "lightbox-close") return;   // let the button's own click fire
     lb.setPointerCapture(e.pointerId);
     if (lbPtrs.size === 0) lbDownOnImg = e.target === lbImg;
     lbPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
