@@ -17,6 +17,11 @@ cp "$DIR/launch-kiosk.sh" "$BIN"
 chmod +x "$BIN"
 echo "installed $BIN"
 
+WATCHDOG_BIN="$HOME/.local/bin/swahle-mirror-watchdog.sh"
+cp "$DIR/watchdog.sh" "$WATCHDOG_BIN"
+chmod +x "$WATCHDOG_BIN"
+echo "installed $WATCHDOG_BIN"
+
 cp "$DIR/display-power.sh" "$POWER_BIN"
 chmod +x "$POWER_BIN"
 echo "installed $POWER_BIN"
@@ -47,6 +52,13 @@ else
   echo "added display-power to $LABWC"
 fi
 
+if grep -q "swahle-mirror-watchdog" "$LABWC"; then
+  echo "labwc autostart already has the watchdog line"
+else
+  printf '%s &\n' "$WATCHDOG_BIN" >> "$LABWC"
+  echo "added watchdog to $LABWC"
+fi
+
 # --- Wayfire (fallback, if they switch back) ------------------------------
 WAYFIRE="$HOME/.config/wayfire.ini"
 if [ -f "$WAYFIRE" ]; then
@@ -68,6 +80,11 @@ if [ -f "$WAYFIRE" ]; then
     printf '\n[autostart]\nswahle_mirror_display_power = %s\n' "$POWER_BIN" >> "$WAYFIRE"
     echo "added [autostart] section to wayfire.ini"
   fi
+fi
+
+if [ -f "$WAYFIRE" ] && ! grep -q "swahle_mirror_watchdog" "$WAYFIRE" && grep -q "^\[autostart\]" "$WAYFIRE"; then
+  sed -i "/^\[autostart\]/a swahle_mirror_watchdog = $WATCHDOG_BIN" "$WAYFIRE"
+  echo "added watchdog to wayfire.ini"
 fi
 
 echo

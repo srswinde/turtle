@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import (
@@ -227,10 +228,25 @@ async def cassini(date: str | None = Query(default=None)):
         return JSONResponse({"error": "date must be YYYY-MM-DD"}, status_code=400)
 
 
+# The kiosk page polls ambient with ``hb=1``; a hung Chromium (black frame,
+# dead renderer) stops polling, which the Pi-side watchdog detects via
+# /mirror/api/heartbeat. Starts at process start so a server restart gives the
+# page a full grace window instead of reading as "never seen".
+_last_heartbeat = time.monotonic()
+
+
 @router.get("/mirror/api/ambient")
-async def ambient():
+async def ambient(hb: int = Query(default=0)):
+    global _last_heartbeat
+    if hb:
+        _last_heartbeat = time.monotonic()
     from .ambient import ambient_payload
     return JSONResponse(await ambient_payload())
+
+
+@router.get("/mirror/api/heartbeat")
+async def heartbeat():
+    return JSONResponse({"age": round(time.monotonic() - _last_heartbeat, 1)})
 
 
 @router.get("/mirror/api/forecast")

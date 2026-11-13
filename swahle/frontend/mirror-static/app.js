@@ -678,7 +678,7 @@
   }
   async function loadAmbient() {
     let d;
-    try { d = await (await fetch("/mirror/api/ambient")).json(); }
+    try { d = await (await fetch("/mirror/api/ambient?hb=1")).json(); }
     catch { ambientTimer = setTimeout(loadAmbient, 60000); return; }
 
     quietCfg = d.quiet || null;
