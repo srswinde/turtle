@@ -423,11 +423,56 @@
       wireHover(card, meta, rows, series, fmtV);
     }
 
+    function fmtDur(ms) {
+      const m = Math.round(ms / 60000);
+      return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+    }
+    function fmtWhen(ts) {
+      return new Date(ts).toLocaleString([], {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'});
+    }
+
+    async function renderEvents(hours) {
+      const card = $('events-card');
+      if (!card) return;
+      let d;
+      try {
+        const resp = await fetch('/app/api/solar/events?hours=' + Math.max(hours, 168));
+        if (!resp.ok) throw new Error(resp.status);
+        d = await resp.json();
+      } catch (e) {
+        card.innerHTML = `<p class="empty">Couldn't load battery events.</p>`;
+        return;
+      }
+      const label = {low_voltage: '🔋 Low voltage', telemetry_gap: '📡 Telemetry outage', shunt_alarm: '🚨 Shunt alarm'};
+      let html = `<h3 style="margin:0 0 .5rem">Battery events (last 7 days)</h3>`;
+      html += `<p class="note" style="margin:0 0 .6rem">Lowest voltage seen: <b>${d.min_voltage != null ? d.min_voltage.toFixed(2) + ' V' : '—'}</b>
+        ${d.min_voltage_ts ? '(' + fmtWhen(d.min_voltage_ts) + ')' : ''} · deepest discharge: <b>${d.max_consumed_ah != null ? d.max_consumed_ah.toFixed(1) + ' Ah' : '—'}</b></p>`;
+      if (!d.events.length) {
+        html += `<p class="empty" style="padding:1rem 0">No low-voltage periods, alarms or outages. 👍</p>`;
+      } else {
+        html += `<table class="readings"><thead><tr><th>Event</th><th>Started</th><th>Duration</th><th>Detail</th></tr></thead><tbody>`;
+        d.events.forEach(e => {
+          const dur = e.end_ts ? fmtDur(e.end_ts - e.start_ts) : 'ongoing';
+          let detail = '';
+          if (e.type === 'low_voltage') detail = `down to ${e.min_v.toFixed(2)} V (below ${e.threshold.toFixed(1)} V)`;
+          else if (e.type === 'telemetry_gap') detail = `last ${e.last_v.toFixed(2)} V` + (e.resume_v != null ? `, back at ${e.resume_v.toFixed(2)} V` : ', no data since');
+          else detail = `alarm bits 0x${e.alarm.toString(16)} at ${e.min_v.toFixed(2)} V`;
+          html += `<tr><td>${label[e.type] || e.type}</td><td>${fmtWhen(e.start_ts)}</td><td>${dur}</td><td>${detail}</td></tr>`;
+        });
+        html += `</tbody></table>`;
+      }
+      html += `<p class="note">Derived from stored shunt readings, so it works even when the shunt's own alarm
+        history is out of reach. A telemetry outage during a low-voltage period usually means the gateway
+        browned out; the true minimum voltage is likely lower than the lowest reading received.</p>`;
+      card.innerHTML = html;
+    }
+
     function loadAllHistory(hours) {
       currentHours = hours;
       document.querySelectorAll('.range-btn').forEach(b => b.classList.toggle('active', +b.dataset.hours === hours));
       Promise.all([loadHistory(hours), loadShuntHistory(hours)])
         .then(([solarData, shuntData]) => renderVoltage(hours, solarData, shuntData));
+      if (haveShunt) renderEvents(hours);
     }
 
     async function load() {
@@ -444,6 +489,20 @@
       }
 
       let html = '';
+
+      try {
+        const cut = await (await fetch('/app/api/solar/cutoff')).json();
+        if (cut.level === 'cut') {
+          const f = Object.keys(cut.failures || {});
+          html += `<div class="card" style="border-color:#c0392b"><strong>🔋 Low-voltage cutoff active.</strong>
+            ${cut.devices.join(', ')} switched off at ${fmtV(cut.tripped_volts)} (${fmtTime(cut.tripped_at * 1000)}).
+            They stay off until switched on manually and the bank is back above ${fmtV(cut.resume_volts)}.
+            ${f.length ? '<br>Could not reach: ' + f.join(', ') + '.' : ''}</div>`;
+        } else if (cut.level === 'warn') {
+          html += `<div class="card" style="border-color:#e67e22"><strong>⚠️ Battery low:</strong>
+            ${fmtV(cut.volts)}. Loads (${cut.devices.join(', ')}) will be cut below ${fmtV(cut.cut_volts)}.</div>`;
+        }
+      } catch (e) { /* banner is advisory */ }
 
       if (haveSolar) {
         const latest = await solarResp.json();
@@ -481,6 +540,10 @@
       }
       if (haveShunt) {
         html += `<div class="card" id="shunt-chart-card"><p class="empty">Loading chart…</p></div>`;
+      }
+
+      if (haveShunt) {
+        html += `<div class="card" id="events-card"><p class="empty">Loading events…</p></div>`;
       }
 
       html += `<p class="note">Battery voltage is plotted from the shunt and from the charger's own

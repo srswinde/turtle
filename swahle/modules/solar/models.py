@@ -55,6 +55,45 @@ class shunt_reading(SolarBase):
     rssi = Column(Integer, nullable=True)
 
 
+class pump_run(SolarBase):
+    """One row per pump run (relay on -> off). end_ts is NULL while it is running.
+    Join against shunt_reading on ts to pull the current trace for a run."""
+    __tablename__ = "pump_run"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    start_ts = Column(BigInteger, index=True)   # unix ms
+    end_ts = Column(BigInteger, nullable=True)
+    start_source = Column(String(16))           # event | poll | recover
+    end_source = Column(String(16), nullable=True)
+
+
+def open_pump_run(source: str) -> int:
+    """Start a run unless one is already open (idempotent). Returns the run id."""
+    session = SessionLocal()
+    try:
+        row = (session.query(pump_run).filter(pump_run.end_ts.is_(None))
+               .order_by(pump_run.start_ts.desc()).first())
+        if row is None:
+            row = pump_run(start_ts=int(time.time() * 1000), start_source=source)
+            session.add(row)
+            session.commit()
+        return row.id
+    finally:
+        session.close()
+
+
+def close_pump_run(source: str) -> int:
+    """Close every open run. Returns how many were closed."""
+    session = SessionLocal()
+    try:
+        now = int(time.time() * 1000)
+        n = (session.query(pump_run).filter(pump_run.end_ts.is_(None))
+             .update({pump_run.end_ts: now, pump_run.end_source: source}))
+        session.commit()
+        return n
+    finally:
+        session.close()
+
+
 def ensure_tables() -> None:
     SolarBase.metadata.create_all(engine, checkfirst=True)
 

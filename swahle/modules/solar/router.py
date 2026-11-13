@@ -22,6 +22,8 @@ from .models import (
     save_shunt_reading,
     shunt_readings_since,
 )
+from .events import derive_events
+from .low_voltage import low_voltage_guard
 from .victron import (
     VictronDecodeError,
     decrypt_manufacturer_data,
@@ -99,6 +101,10 @@ async def solar_hook(request: Request, token: str = ""):
     entry["rssi"] = payload.get("rssi")
     if kind == "battery_monitor":
         stored = await run_in_threadpool(save_shunt_reading, device_id, entry)
+        try:
+            await low_voltage_guard.feed(entry.get("voltage"))
+        except Exception as exc:  # noqa: BLE001 - never fail the telemetry ingest
+            log.error("low-voltage guard failed: %s", exc)
     else:
         stored = await run_in_threadpool(save_reading, device_id, entry)
     return JSONResponse({"ok": True, "reading": stored})
@@ -109,6 +115,11 @@ async def solar_page(request: Request):
     return templates.TemplateResponse(request, "solar.html", {
         "devices": settings.solar_devices,
     })
+
+
+@router.get("/api/solar/cutoff")
+async def solar_cutoff():
+    return JSONResponse(low_voltage_guard.status())
 
 
 @router.get("/api/solar/latest")
@@ -139,3 +150,10 @@ async def shunt_history(device: str = "shunt", hours: float = Query(default=24.0
     since_ms = int((time.time() - hours * 3600) * 1000)
     rows = await run_in_threadpool(shunt_readings_since, device, since_ms)
     return JSONResponse({"device": device, "hours": hours, "readings": rows})
+
+
+@router.get("/api/solar/events")
+async def solar_events(device: str = "shunt", hours: float = Query(default=168.0, gt=0, le=24 * 30)):
+    now_ms = int(time.time() * 1000)
+    rows = await run_in_threadpool(shunt_readings_since, device, now_ms - int(hours * 3600 * 1000))
+    return JSONResponse({"device": device, "hours": hours, **derive_events(rows, now_ms=now_ms)})

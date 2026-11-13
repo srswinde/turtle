@@ -117,6 +117,32 @@ class Settings(BaseSettings):
     pump_alert_fx: int = 2              # WLED effect (2 = Breathe / gentle pulse)
     pump_alert_speed: int = 40          # WLED sx; lower = slower
     pump_alert_poll_seconds: float = 8.0
+    # Pump run log + fast shunt capture. Each pump on->off is recorded in the
+    # pump_run table, and while the pump runs (plus a short tail) the BLU
+    # gateway's SmartShunt relay is switched from one reading per 15 s to ~1 Hz
+    # so the priming surge is visible. The gateway self-expires fast mode, so a
+    # lost "off" call can't leave it fast forever.
+    pump_run_log_enabled: bool = True
+    gateway_url: str = "http://192.168.1.3"        # Shelly BLU gateway (LAN)
+    gateway_shunt_script_id: int = 4               # smartshunt_relay script
+    pump_fast_log_rearm_seconds: float = 30.0      # re-arm cadence while running
+    pump_fast_log_arm_seconds: int = 90            # gateway-side expiry per arm
+    pump_fast_log_tail_seconds: int = 30           # keep fast mode after pump off
+    # --- Low-voltage load cutoff -------------------------------------------
+    # 2026-11-05: the bank sagged below 10 V overnight (BMS cutoff, shunt and
+    # logging died with it) while the shunt's SoC still read 92%. Voltage is the
+    # only trustworthy signal, so: once the shunt voltage stays below lv_cut_volts
+    # for lv_trip_seconds, switch off lv_cut_devices and keep them off (latched)
+    # until the bank is back above lv_resume_volts for lv_resume_seconds. The latch
+    # only stops re-cutting; loads are never switched back on automatically.
+    lv_cutoff_enabled: bool = True
+    lv_warn_volts: float = 12.4          # warning only (status/log), no action
+    lv_cut_volts: float = 12.2           # LiFePO4 bottom knee is ~12.0 V
+    lv_trip_seconds: float = 120.0       # must stay below for this long (ignores pump sag)
+    lv_resume_volts: float = 13.0
+    lv_resume_seconds: float = 600.0
+    lv_cut_devices: list[str] = ["light", "pump"]    # device-registry ids
+    lv_recut_seconds: float = 60.0       # while latched, re-assert "off" at most this often
     # Shelly -> this app webhook plumbing (LAN):
     hook_base_url: str = "http://192.168.0.164:8001"   # what the Shelly calls back
     hook_token: str = "swahle-pump-hook"               # shared secret in the hook URL

@@ -12,6 +12,7 @@ import logging
 import time
 
 from app.settings import settings
+from modules.solar.pump_runs import pump_run_tracker
 from shared.events import CLEAR, ICON_ONLY, NEW, bus, make_event
 
 from .services import registry
@@ -39,7 +40,14 @@ class PumpAlert:
                 return
             light = self._light()
             try:
-                self._snapshot = await light.snapshot()
+                snap = await light.snapshot()
+                # Never snapshot our own pulse (e.g. after a restart mid-run, or a
+                # lost "off"): restoring it would leave the strip breathing forever.
+                seg = (snap.get("seg") or [{}])[0]
+                if seg.get("fx") == settings.pump_alert_fx:
+                    seg["fx"] = 0
+                    seg["sx"] = seg.get("sx") or 128
+                self._snapshot = snap
                 await light.pulse(settings.pump_alert_color, settings.pump_alert_fx,
                                   settings.pump_alert_speed)
                 self._active = True
@@ -77,6 +85,7 @@ class PumpAlert:
 
     async def on_event(self, pump_on: bool) -> None:
         """Instant trigger from the webhook or an app-initiated pump change."""
+        await pump_run_tracker.update(pump_on, "event")
         await self._mirror(pump_on)
         if not settings.pump_alert_enabled:
             return
@@ -84,12 +93,14 @@ class PumpAlert:
 
     async def sync(self) -> None:
         """Self-heal: reconcile alert + mirror state with the pump's actual state."""
-        if not settings.pump_alert_enabled and not settings.mirror_producers_enabled:
+        if not (settings.pump_alert_enabled or settings.mirror_producers_enabled
+                or settings.pump_run_log_enabled):
             return
         try:
             on = bool((await self._pump().state()).get("on"))
         except Exception:  # noqa: BLE001 - pump unreachable; leave as-is
             return
+        await pump_run_tracker.update(on, "poll")
         await self._mirror(on)
         if not settings.pump_alert_enabled:
             return
