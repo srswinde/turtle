@@ -443,7 +443,16 @@
         card.innerHTML = `<p class="empty">Couldn't load battery events.</p>`;
         return;
       }
-      const label = {low_voltage: '🔋 Low voltage', telemetry_gap: '📡 Telemetry outage', shunt_alarm: '🚨 Shunt alarm'};
+      const steps = d.events.filter(e => e.type === 'voltage_step');
+      const recent = steps.filter(e => Date.now() - e.start_ts < 24 * 3600 * 1000);
+      const alertBox = $('step-alert');
+      if (alertBox) {
+        alertBox.innerHTML = recent.length ? `<div class="card" style="border-color:#e67e22"><strong>⚡ Battery connection unstable:</strong>
+          ${recent.length} sudden voltage step${recent.length > 1 ? 's' : ''} in the last 24 h (latest ${fmtWhen(recent[0].start_ts)},
+          ${recent[0].from_v.toFixed(2)} → ${recent[0].to_v.toFixed(2)} V at steady current). A battery or connection is
+          dropping out of the bus and rejoining. Check each battery's terminal voltage against the bus, and the lugs, fuses and busbar.</div>` : '';
+      }
+      const label = {low_voltage: '🔋 Low voltage', telemetry_gap: '📡 Telemetry outage', shunt_alarm: '🚨 Shunt alarm', voltage_step: '⚡ Voltage step'};
       let html = `<h3 style="margin:0 0 .5rem">Battery events (last 7 days)</h3>`;
       html += `<p class="note" style="margin:0 0 .6rem">Lowest voltage seen: <b>${d.min_voltage != null ? d.min_voltage.toFixed(2) + ' V' : '—'}</b>
         ${d.min_voltage_ts ? '(' + fmtWhen(d.min_voltage_ts) + ')' : ''} · deepest discharge: <b>${d.max_consumed_ah != null ? d.max_consumed_ah.toFixed(1) + ' Ah' : '—'}</b></p>`;
@@ -456,6 +465,7 @@
           let detail = '';
           if (e.type === 'low_voltage') detail = `down to ${e.min_v.toFixed(2)} V (below ${e.threshold.toFixed(1)} V)`;
           else if (e.type === 'telemetry_gap') detail = `last ${e.last_v.toFixed(2)} V` + (e.resume_v != null ? `, back at ${e.resume_v.toFixed(2)} V` : ', no data since');
+          else if (e.type === 'voltage_step') detail = `${e.from_v.toFixed(2)} → ${e.to_v.toFixed(2)} V at a steady ${Math.abs(e.current).toFixed(1)} A`;
           else detail = `alarm bits 0x${e.alarm.toString(16)} at ${e.min_v.toFixed(2)} V`;
           html += `<tr><td>${label[e.type] || e.type}</td><td>${fmtWhen(e.start_ts)}</td><td>${dur}</td><td>${detail}</td></tr>`;
         });
@@ -503,6 +513,8 @@
             ${fmtV(cut.volts)}. Loads (${cut.devices.join(', ')}) will be cut below ${fmtV(cut.cut_volts)}.</div>`;
         }
       } catch (e) { /* banner is advisory */ }
+
+      html += `<div id="step-alert"></div>`;
 
       if (haveSolar) {
         const latest = await solarResp.json();

@@ -61,3 +61,18 @@ def test_feed_switches_devices_off(monkeypatch):
                         lambda: 5000.0 + settings.lv_trip_seconds)
     asyncio.run(g.feed(12.0))
     assert sorted(calls) == [("light", {"on": False}), ("pump", {"on": False})]
+
+
+def test_voltage_step_detection():
+    from modules.solar.events import derive_events, is_step
+
+    def r(ts, v, i): return {"ts": ts, "voltage": v, "current": i}
+
+    assert is_step(r(0, 13.06, -1.57), r(15_000, 13.25, -1.57))      # up-jump, steady load
+    assert not is_step(r(0, 13.06, -1.57), r(15_000, 13.25, -4.0))   # load switched: not a step
+    assert not is_step(r(0, 13.06, -1.57), r(15_000, 13.10, -1.57))  # too small
+    assert not is_step(r(0, 13.06, -1.57), r(600_000, 13.25, -1.57))  # gap, not a step
+    assert not is_step(r(0, 13.3, 8.0), r(15_000, 13.5, 8.0))        # charge-phase transient
+    ev = derive_events([r(0, 13.06, -1.5), r(15_000, 13.25, -1.5), r(30_000, 13.24, -1.5)],
+                       now_ms=30_000)
+    assert [e["type"] for e in ev["events"]] == ["voltage_step"]

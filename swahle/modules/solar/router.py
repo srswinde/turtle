@@ -22,7 +22,7 @@ from .models import (
     save_shunt_reading,
     shunt_readings_since,
 )
-from .events import derive_events
+from .events import derive_events, is_step
 from .low_voltage import low_voltage_guard
 from .victron import (
     VictronDecodeError,
@@ -37,6 +37,8 @@ router = APIRouter(prefix="/app", tags=["private"], dependencies=[Depends(requir
 
 # Public (unauthenticated, LAN) router for the Shelly BLU gateway's webhook.
 hooks_router = APIRouter(tags=["hooks"])
+
+_last_shunt: dict[str, dict] = {}   # previous stored shunt reading per device, for step detection
 
 
 def _device_for_mac(mac: str) -> str | None:
@@ -101,6 +103,12 @@ async def solar_hook(request: Request, token: str = ""):
     entry["rssi"] = payload.get("rssi")
     if kind == "battery_monitor":
         stored = await run_in_threadpool(save_shunt_reading, device_id, entry)
+        prev = _last_shunt.get(device_id)
+        _last_shunt[device_id] = stored
+        if prev is not None and is_step(prev, stored):
+            log.warning("shunt voltage step %.2f -> %.2f V at steady %.2f A: a battery or "
+                        "connection dropped out/rejoined the bus", prev["voltage"],
+                        stored["voltage"], stored["current"])
         try:
             await low_voltage_guard.feed(entry.get("voltage"))
         except Exception as exc:  # noqa: BLE001 - never fail the telemetry ingest
