@@ -79,12 +79,24 @@ class MirrorHub:
                 log.exception("slide pool build failed")
             await asyncio.sleep(settings.mirror_slide_rebuild_seconds)
 
+    async def _run_day_vet(self) -> None:
+        """Keep yesterday's/today's Cassini's-day frames person-checked."""
+        from .slides import vet_recent_shed
+
+        while True:
+            try:
+                await vet_recent_shed()
+            except Exception:  # noqa: BLE001
+                log.exception("shed day vet failed")
+            await asyncio.sleep(60)
+
     def start(self) -> None:
         state.load()
         self._tasks = [
             asyncio.create_task(self._run_bus(), name="mirror-bus"),
             asyncio.create_task(self._run_ticker(), name="mirror-ticker"),
             asyncio.create_task(self._run_pool(), name="mirror-pool"),
+            asyncio.create_task(self._run_day_vet(), name="mirror-day-vet"),
         ]
 
     async def stop(self) -> None:

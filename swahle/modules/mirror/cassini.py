@@ -15,6 +15,8 @@ from zoneinfo import ZoneInfo
 
 from app.settings import settings
 from modules.naturalist.models import (
+    apply_shed_entries,
+    get_shed_entries,
     get_departures_for_day,
     get_session_checks_for_day,
     get_shed_detections_for_day,
@@ -50,10 +52,17 @@ def day_view(date_str: str | None) -> dict:
         s["sighting"] = sighting
         s["verification"] = checks.get(s["end"])
 
-    shed = get_shed_detections_for_day(start_ms, end_ms)
-    for d in shed:
-        d["image_url"] = rewrite(d.get("image_url"))
-    shed = shed_sessions(shed, settings.shed_session_gap_seconds)
+    from .slides import filter_shed_day
+
+    shed_dets = get_shed_detections_for_day(start_ms, end_ms)
+    shed_entries = get_shed_entries(start_ms, end_ms)
+    filter_shed_day(shed_dets, shed_entries)  # no frames with a person
+    shed = shed_sessions(shed_dets, settings.shed_session_gap_seconds)
+    apply_shed_entries(shed, shed_entries)
+    for s in shed:
+        s["keyframes"] = {k: rewrite(v) for k, v in s["keyframes"].items()}
+        s.pop("first_path", None)
+        s.pop("entry", None)  # keyframes/start/already_there carry what the UI needs
 
     return {
         "date": day.isoformat(),

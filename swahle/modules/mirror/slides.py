@@ -26,7 +26,7 @@ from shared.models import (
     shed_camera_resnet_detection,
 )
 
-from .models import clean_slides, get_verdicts, save_verdict
+from .models import clean_slides, get_ok_map, get_verdicts, save_verdict
 from .paths import shed_path_to_url
 
 log = logging.getLogger("swahle.mirror.slides")
@@ -102,6 +102,92 @@ async def _owlv2_has_person(data: bytes) -> bool:
     return bool(hit and hit["score"] > settings.mirror_slide_person_threshold)
 
 
+async def _vet_one(path: str, ts: int, score: float | None) -> None:
+    """Judge one frame and cache the verdict (same table the slideshow uses)."""
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        reason, ok = "unreadable", False
+    else:
+        if await run_in_threadpool(_has_person_in_db, ts):
+            reason, ok = "meta", False
+        elif await _owlv2_has_person(data):
+            reason, ok = "owlv2", False
+        else:
+            reason, ok = "clean", True
+    await run_in_threadpool(save_verdict, path=path, ts=ts, score=score or 0.0, ok=ok, reason=reason)
+
+
+def _recent_shed_frames(since_ms: int) -> list[dict]:
+    """Every shed frame Cassini's day can show since ``since_ms``: all scanner
+    hits plus the entry-walk frames."""
+    from modules.naturalist.models import shed_detection, shed_session_entry
+
+    session = SessionLocal()
+    try:
+        frames = {
+            r.path: {"path": r.path, "ts": r.ts, "score": r.score}
+            for r in session.query(shed_detection.path, shed_detection.ts, shed_detection.score)
+            .filter(shed_detection.ts >= since_ms).all() if r.path
+        }
+        for r in session.query(shed_session_entry).filter(shed_session_entry.session_start >= since_ms).all():
+            for p, t in ((r.entry_path, r.entry_ts), (r.empty_path, r.empty_ts)):
+                if p and p not in frames and t:
+                    frames[p] = {"path": p, "ts": t, "score": r.entry_score}
+        return list(frames.values())
+    finally:
+        session.close()
+
+
+def recent_cutoff_ms() -> int:
+    import datetime as dt
+
+    midnight = dt.datetime.combine(dt.date.today(), dt.time.min)
+    return int((midnight - dt.timedelta(days=1)).timestamp() * 1000)
+
+
+async def vet_recent_shed(limit: int = 400) -> int:
+    """Person-check yesterday's and today's Cassini's-day frames. Returns the
+    number newly judged (capped per call so one tick stays short)."""
+    frames = await run_in_threadpool(_recent_shed_frames, recent_cutoff_ms())
+    known = await run_in_threadpool(get_ok_map, [f["path"] for f in frames])
+    todo = sorted((f for f in frames if f["path"] not in known), key=lambda f: -f["ts"])[:limit]
+    for f in todo:
+        await _vet_one(f["path"], f["ts"], f["score"])
+    if todo:
+        log.info("shed day vet: judged %d frame(s)", len(todo))
+    return len(todo)
+
+
+def filter_shed_day(detections: list[dict], entries: dict[int, dict]) -> None:
+    """Drop frames with a person from Cassini's day, in place. A frame is shown
+    only if vetted clean; for yesterday/today (the vetted window) an unvetted
+    frame is hidden too until the vetter catches up. Older days are shown unless
+    a verdict says otherwise."""
+    cutoff = recent_cutoff_ms()
+    paths = [d["path"] for d in detections if d.get("path")]
+    for e in entries.values():
+        paths += [p for p in (e.get("entry_path"), e.get("empty_path")) if p]
+    ok = get_ok_map(paths)
+
+    def shown(path: str | None, ts: int | None) -> bool:
+        if not path:
+            return True
+        if path in ok:
+            return ok[path]
+        return not (ts is not None and ts >= cutoff)
+
+    detections[:] = [d for d in detections if shown(d.get("path"), d.get("ts"))]
+    for e in entries.values():
+        if not shown(e.get("entry_path"), e.get("ts")):
+            e["ts"] = None
+            e["image_url"] = ""
+        if not shown(e.get("empty_path"), e.get("empty_ts")):
+            e["empty_ts"] = None
+            e["empty_image_url"] = ""
+
+
 async def build_pool() -> int:
     """Vet any not-yet-settled candidates. Returns the count newly judged.
 
@@ -135,10 +221,10 @@ async def build_pool() -> int:
     return judged
 
 
-def current_pool() -> list[dict]:
+def current_pool(limit: int | None = None) -> list[dict]:
     """Showable slides as ``{url, ts, score}``, highest score first."""
     return [
         {"url": shed_path_to_url(s["path"]), "ts": s["ts"], "score": s["score"]}
-        for s in clean_slides(settings.mirror_slide_pool_size)
+        for s in clean_slides(limit or settings.mirror_slide_pool_size)
         if shed_path_to_url(s["path"])
     ]

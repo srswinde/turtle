@@ -144,14 +144,109 @@ async def false_positive(request: Request):
 
 # --- slideshow + images ------------------------------------------------
 
+def _active_theme() -> str:
+    """"halloween" | "christmas" | "" for today, per ``mirror_theme``."""
+    import datetime as dt
+
+    t = settings.mirror_theme
+    if t == "auto":
+        d = dt.date.today()
+        if (d.month, d.day) == (10, 31):
+            return "halloween"
+        if (12, 1) <= (d.month, d.day) <= (12, 26):
+            return "christmas"
+        return ""
+    return t if t in ("halloween", "christmas") else ""
+
+
 @router.get("/mirror/api/slideshow")
 async def slideshow():
-    slides = await run_in_threadpool(current_pool)
+    theme = _active_theme()
+    # the montages cut every 5-6s, so give them the whole vetted pool, not just the top slice
+    slides = await run_in_threadpool(
+        current_pool, settings.mirror_slide_pool_size * 3 if theme == "halloween" else None)
     return JSONResponse({
+        "theme": theme,
         "slides": slides,
         "live_every": settings.mirror_slide_live_every,
         "live_url": "/mirror/img/live/hole",
     })
+
+
+# --- Halloween: lightning flicker on the WLED strips -------------------
+
+_lightning_lock = asyncio.Lock()
+_lightning_last = 0.0
+
+
+async def _wled_post(client, host: str, body: dict) -> None:
+    await client.post(f"http://{host}/json/state", json=body, timeout=3.0)
+
+
+async def _lightning_flicker() -> None:
+    """Flare the bookcase flames and strobe the (normally off) shed strip cold
+    white for a moment, then put both back exactly as they were."""
+    import httpx
+
+    hosts = settings.wled_devices
+    book, shed = hosts.get("bookcase"), hosts.get("shed")
+    async with httpx.AsyncClient() as c:
+        saved_book = saved_shed = None
+        try:
+            if book:
+                st = (await c.get(f"http://{book}/json/state", timeout=3.0)).json()
+                if st.get("on"):
+                    seg = st["seg"][0]
+                    saved_book = {"bri": st["bri"], "sx": seg["sx"], "ix": seg["ix"]}
+            if shed:
+                st = (await c.get(f"http://{shed}/json/state", timeout=3.0)).json()
+                if not st.get("on"):          # never touch it while the pump alert / a person has it on
+                    saved_shed = {"bri": st["bri"], "seg": [{"id": 0, "col": st["seg"][0]["col"],
+                                                              "fx": st["seg"][0]["fx"]}]}
+        except Exception:  # noqa: BLE001 - unreachable strip: just skip it
+            pass
+        tasks = []
+        if saved_book:
+            tasks.append(_wled_post(c, book, {"tt": 0, "bri": 255,
+                                              "seg": [{"id": 0, "sx": 255, "ix": 255}]}))
+        if saved_shed:
+            tasks.append(_wled_post(c, shed, {"on": True, "tt": 0, "bri": 255,
+                                              "seg": [{"id": 0, "fx": 0, "col": [[200, 215, 255]]}]}))
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.sleep(0.25)
+        if saved_shed:
+            await asyncio.gather(_wled_post(c, shed, {"tt": 0, "on": False}), return_exceptions=True)
+            await asyncio.sleep(0.12)
+            await asyncio.gather(_wled_post(c, shed, {"tt": 0, "on": True}), return_exceptions=True)
+            await asyncio.sleep(0.2)
+        await asyncio.sleep(0.8)
+        back = []
+        if saved_book:
+            back.append(_wled_post(c, book, {"tt": 5, "bri": saved_book["bri"],
+                                             "seg": [{"id": 0, "sx": saved_book["sx"], "ix": saved_book["ix"]}]}))
+        if saved_shed:
+            back.append(_wled_post(c, shed, {"tt": 5, "on": False, "bri": saved_shed["bri"],
+                                             "seg": saved_shed["seg"]}))
+        await asyncio.gather(*back, return_exceptions=True)
+
+
+@router.post("/mirror/api/halloween/lightning")
+async def halloween_lightning():
+    """Fired by the page when its lightning flash plays. Rate-limited and a
+    no-op outside Halloween mode."""
+    import time
+
+    global _lightning_last
+    theme = _active_theme()
+    if theme != "halloween" or _lightning_lock.locked() or time.time() - _lightning_last < 6:
+        return JSONResponse({"ok": False})
+    async with _lightning_lock:
+        _lightning_last = time.time()
+        try:
+            await _lightning_flicker()
+        except Exception:  # noqa: BLE001
+            log.exception("lightning flicker failed")
+    return JSONResponse({"ok": True})
 
 
 @router.get("/mirror/img/live/{name}", include_in_schema=False)

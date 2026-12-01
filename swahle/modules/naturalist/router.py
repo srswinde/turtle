@@ -24,6 +24,8 @@ from .models import (
     get_departures_for_day,
     get_session_checks_for_day,
     get_shed_detections_for_day,
+    apply_shed_entries,
+    get_shed_entries,
     shed_sessions,
     get_sightings_for_day,
     save_departure,
@@ -61,7 +63,12 @@ async def naturalist_day(date: str | None = Query(default=None)):
         s["sighting"] = sightings.get(s["end"])
         s["verification"] = checks.get(s["end"])  # OWLv2 2nd opinion, flag-only (Phase 1 -- see naturalist memory)
     data["shed_detections"] = await run_in_threadpool(get_shed_detections_for_day, start_ms, end_ms)
+    shed_entries = await run_in_threadpool(get_shed_entries, start_ms, end_ms)
+    from modules.mirror.slides import filter_shed_day
+
+    await run_in_threadpool(filter_shed_day, data["shed_detections"], shed_entries)  # no frames with a person
     data["shed_sessions"] = shed_sessions(data["shed_detections"], settings.shed_session_gap_seconds)
+    apply_shed_entries(data["shed_sessions"], shed_entries)
     data["llm_ready"] = bool(settings.anthropic_api_key)
     data["acquisition_enabled"] = bool(settings.naturalist_auto_analyze)
     data["shed_scan_state"] = shed_scanner.state

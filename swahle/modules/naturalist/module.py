@@ -7,7 +7,7 @@ from fastapi import APIRouter
 
 from shared.module import BaseModule, NavItem
 
-from .acquisition import mirror_presence, session_verifier, shed_scanner, watcher
+from .acquisition import mirror_presence, session_verifier, shed_entry_walker, shed_scanner, watcher
 from .models import ensure_tables
 from .router import router
 
@@ -38,10 +38,12 @@ class NaturalistModule(BaseModule):
         await watcher.start_poll()
         await shed_scanner.start_poll()
         await session_verifier.start_poll()
+        await shed_entry_walker.start_poll()
         await mirror_presence.start_poll()
 
     async def shutdown(self) -> None:
         await watcher.stop_poll()
         await shed_scanner.stop_poll()
         await session_verifier.stop_poll()
+        await shed_entry_walker.stop_poll()
         await mirror_presence.stop_poll()

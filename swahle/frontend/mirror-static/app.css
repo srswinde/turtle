@@ -316,3 +316,99 @@ body { transition: filter 1.4s ease; }
 }
 #status-dot.ok { background: #2e7d32; }
 #status-dot.bad { background: #b23b3b; }
+
+/* --- Halloween montage (body.halloween, set from /mirror/api/slideshow) --- */
+body.halloween .slide { filter: grayscale(.5) sepia(.55) hue-rotate(-18deg) contrast(1.3) brightness(.72) saturate(1.5); }
+body.halloween .slide.kb { animation-duration: 6s; }
+.spooky-tint, .spooky-fog, .spooky-vignette, .spooky-flash, .spooky-caption { position: absolute; pointer-events: none; }
+.spooky-tint { inset: 0; background: linear-gradient(160deg, rgba(120,40,200,.28), rgba(255,110,0,.22));
+  mix-blend-mode: multiply; animation: spookyflicker 5s infinite steps(1); }
+@keyframes spookyflicker { 0%,100%{opacity:1} 7%{opacity:.7} 9%{opacity:1} 41%{opacity:.85} 43%{opacity:1} 77%{opacity:.6} 79%{opacity:1} }
+.spooky-vignette { inset: 0; background: radial-gradient(ellipse at center, transparent 35%, rgba(0,0,0,.88) 100%); }
+.spooky-fog { left: -30%; width: 160%; height: 45%; filter: blur(40px); opacity: .5;
+  background: radial-gradient(ellipse at center, rgba(210,200,230,.55), transparent 70%); }
+.spooky-fog.fog1 { bottom: -8%; animation: fogdrift 26s ease-in-out infinite alternate; }
+.spooky-fog.fog2 { bottom: 12%; opacity: .32; animation: fogdrift 38s ease-in-out infinite alternate-reverse; }
+@keyframes fogdrift { from { transform: translateX(-12%); } to { transform: translateX(12%); } }
+.spooky-flash { inset: 0; background: #fff; opacity: 0; mix-blend-mode: screen; }
+.spooky-flash.go { animation: lightning .7s ease-out; }
+@keyframes lightning { 0%{opacity:0} 6%{opacity:.85} 12%{opacity:.1} 20%{opacity:.7} 100%{opacity:0} }
+.spooky-caption { left: 0; right: 0; top: 14%; text-align: center; font: italic 700 64px Georgia, serif; letter-spacing: 4px;
+  color: #ff8a1f; text-shadow: 0 0 18px #ff5a00, 0 0 42px #7a1fd6, 0 4px 20px #000; opacity: 0; }
+.spooky-caption.go { animation: captionfade 5s ease-in-out; }
+@keyframes captionfade { 0%{opacity:0; transform:scale(.94)} 18%{opacity:1} 80%{opacity:1} 100%{opacity:0; transform:scale(1.06)} }
+.spooky-bat { position: absolute; left: -10%; filter: grayscale(1) brightness(.2) drop-shadow(0 0 6px #ff8a1f);
+  animation: batfly 7s linear forwards; pointer-events: none; }
+@keyframes batfly { 0%{transform:translate(0,0) rotate(-6deg)} 50%{transform:translate(60vw,-6vh) rotate(6deg)} 100%{transform:translate(125vw,4vh) rotate(-6deg)} }
+body.halloween #time, body.halloween #date { color: #ffb15c; text-shadow: 0 0 22px #ff5a00, 0 2px 24px rgba(0,0,0,.9); }
+
+/* Halloween takeover (a real sighting): same tint/vignette, red flash, "He emerges..." */
+#takeover.spooky-tk #takeover-img { filter: grayscale(.4) sepia(.5) hue-rotate(-18deg) contrast(1.25) brightness(.8) saturate(1.5); }
+#takeover.spooky-tk::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0,.85) 100%); }
+#takeover.spooky-tk #takeover-title, #takeover.spooky-tk #takeover-sub {
+  color: #ff8a1f; text-shadow: 0 0 16px #ff5a00, 0 0 36px #7a1fd6, 0 3px 14px #000; }
+#takeover.spooky-tk .spooky-flash { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.spooky-emerge { position: absolute; left: 0; right: 0; top: 9%; z-index: 3; pointer-events: none; text-align: center;
+  font: italic 700 72px Georgia, serif; letter-spacing: 5px; color: #ff3a1f; opacity: 0;
+  text-shadow: 0 0 20px #ff1500, 0 0 50px #7a1fd6, 0 4px 20px #000; }
+.spooky-emerge.go { animation: captionfade 5s ease-in-out; }
+
+/* glowing eyes: blink open, stare, blink shut */
+.spooky-eyes { position: absolute; display: flex; gap: calc(var(--es) * 1.3); pointer-events: none; z-index: 1;
+  animation: eyesopen 4s ease-in-out forwards; }
+.spooky-eyes i { display: block; width: calc(var(--es) * 1.5); height: calc(var(--es) * .6); border-radius: 50%;
+  background: radial-gradient(ellipse at center, #fff 0%, var(--ec) 35%, transparent 72%);
+  box-shadow: 0 0 calc(var(--es) * .9) var(--ec), 0 0 calc(var(--es) * 2.2) var(--ec);
+  transform: rotate(-12deg); }
+.spooky-eyes i + i { transform: rotate(12deg); }
+@keyframes eyesopen {
+  0%   { opacity: 0; transform: scaleY(.05); }
+  12%  { opacity: 1; transform: scaleY(1); }
+  50%  { opacity: 1; transform: scaleY(1); }
+  54%  { opacity: 1; transform: scaleY(.05); }   /* blink */
+  58%  { opacity: 1; transform: scaleY(1); }
+  85%  { opacity: 1; transform: scaleY(1); }
+  100% { opacity: 0; transform: scaleY(.05); }
+}
+
+/* --- Christmas montage (body.christmas, from /mirror/api/slideshow) --- */
+/* toned down: only the light string; no slide filter */
+.xmas-tint, .xmas-vignette, .xmas-flake, .xmas-lights, .xmas-caption { position: absolute; pointer-events: none; }
+.xmas-tint { inset: 0; mix-blend-mode: multiply; background: linear-gradient(160deg, rgba(210,40,40,.20), rgba(30,140,70,.20)); }
+.xmas-vignette { inset: 0; background: radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,.7) 100%); }
+.xmas-flake { top: -3%; border-radius: 50%; background: #fff; filter: blur(.6px); box-shadow: 0 0 6px rgba(255,255,255,.8);
+  animation: xmasfall linear infinite, xmassway ease-in-out infinite alternate; }
+@keyframes xmasfall { from { top: -4%; } to { top: 104%; } }
+@keyframes xmassway { from { margin-left: -24px; } to { margin-left: 24px; } }
+.xmas-lights { top: 0; left: 0; right: 0; height: 70px; display: flex; justify-content: space-around; align-items: flex-start;
+  border-top: 3px solid rgba(20,40,20,.8); }
+.xmas-lights i { display: block; width: 20px; height: 28px; border-radius: 50% 50% 55% 55%; background: var(--bc);
+  box-shadow: 0 0 18px 6px var(--bc); animation: xmastwinkle 2.4s ease-in-out infinite; }
+@keyframes xmastwinkle { 0%,100% { opacity: 1; } 45% { opacity: .35; } 60% { opacity: 1; } }
+.xmas-caption { left: 0; right: 0; bottom: 20%; text-align: center; padding: 0 6%; font: italic 700 62px Georgia, serif;
+  letter-spacing: 3px; color: #fff; opacity: 0;
+  text-shadow: 0 0 16px #ff3b3b, 0 0 34px #2ea85a, 0 4px 18px #000; }
+.xmas-caption.go { animation: captionfade 6s ease-in-out; }
+.xmas-sleigh { position: absolute; left: -15%; font-size: 64px; white-space: nowrap; pointer-events: none;
+  filter: drop-shadow(0 0 10px #ffd23b); animation: sleighfly 12s linear forwards; }
+@keyframes sleighfly { from { transform: translate(0,0); } to { transform: translate(135vw,-8vh); } }
+
+/* takeover on a real sighting */
+#takeover.xmas-tk #takeover-img { filter: sepia(.25) saturate(1.2) contrast(1.06) brightness(.9); }
+#takeover.xmas-tk::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 2;
+  background: linear-gradient(160deg, rgba(210,40,40,.16), rgba(30,140,70,.16)), radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,.65) 100%); }
+#takeover.xmas-tk #takeover-title, #takeover.xmas-tk #takeover-sub { color: #fff; text-shadow: 0 0 14px #2ea85a, 0 0 28px #ff3b3b, 0 3px 12px #000; }
+.xmas-emerge { position: absolute; left: 0; right: 0; top: 9%; z-index: 3; pointer-events: none; text-align: center;
+  font: italic 700 68px Georgia, serif; letter-spacing: 4px; color: #fff; opacity: 0;
+  text-shadow: 0 0 18px #ff3b3b, 0 0 42px #2ea85a, 0 4px 18px #000; }
+.xmas-emerge.go { animation: captionfade 5s ease-in-out; }
+
+/* hidden Santa: small, tucked in, tappable */
+.xmas-santa { position: absolute; z-index: 4; cursor: pointer; opacity: .8; user-select: none; touch-action: manipulation;
+  filter: drop-shadow(0 0 5px rgba(0,0,0,.6)); padding: 14px; margin: -14px; animation: santapeek 1.2s ease-out; }
+@keyframes santapeek { from { opacity: 0; } to { opacity: .8; } }
+.xmas-santa.found { opacity: 1; font-size: 44px !important; white-space: nowrap; color: #fff; transform: none !important;
+  background: rgba(190,30,30,.85); border-radius: 999px; padding: 10px 26px; margin: 0; left: 50% !important; top: 40% !important;
+  translate: -50% 0; text-shadow: 0 2px 10px #000; animation: santafound 2.6s ease-out forwards; }
+@keyframes santafound { 0% { scale: .4; opacity: 0; } 15% { scale: 1.1; opacity: 1; } 80% { scale: 1; opacity: 1; } 100% { scale: 1; opacity: 0; } }

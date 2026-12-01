@@ -81,6 +81,8 @@
     img.src = url ? (url + (url.includes("?") ? "&" : "?") + "t=" + Date.now()) : "";
     if (current === "menu" || current === "view") return; // don't yank an active interaction
     show("takeover");
+    spookyTakeover();
+    xmasTakeover();
   }
   function dismissTakeover() {
     api("/mirror/dismiss").catch(() => {});
@@ -147,9 +149,208 @@
   let liveRefreshTimer = null;   // refreshes the live frame in place while it's up
   const LIVE_EVERY = { v: 4 };
   let liveUrl = "/mirror/img/live/hole";
+  /* Halloween montage: same person-checked pool, spooky treatment + faster cuts. */
+  const SPOOKY_LINES = [
+    "Something stirs in the dark\u2026",
+    "Cassini was here",
+    "Do not look away",
+    "He sees you",
+    "The shell remembers",
+    "Slow and unstoppable",
+    "Something is watching the yard",
+    "Beware the night crawler",
+    "He never sleeps\u2026",
+    "The hunt is slow",
+    "Boo.",
+    "Happy Halloween",
+    "You can't outrun him\u2026 but he can outlast you",
+    "Shell-shocked",
+    "Tortoise of the Underworld",
+    "The Shell of Doom",
+    "Beneath the shell, something hungry",
+    "Slowly\u2026 slowly\u2026 closer",
+    "Can't outrun him. Not that he's chasing.",
+    "Turtley terrifying",
+    "Tort-ure",
+    "Dread. Shell. Repeat.",
+    "The Hole beckons\u2026",
+    "Down the burrow, into the dark",
+    "Something crawls beneath the cactus",
+    "Every shell has a secret",
+    "No hiding in a shell\u2026",
+    "Hard on the outside. Haunted on the inside.",
+    "The Tortoise Knows",
+    "Don't wake the tortoise",
+    "Hiss\u2026 crunch\u2026 lettuce",
+    "The lettuce is cursed",
+    "Beware: eats hibiscus",
+    "Retreat into your shell",
+    "Shellfish and unholy",
+    "Slow\u2026 but he always arrives",
+    "He remembers who forgot the dandelions",
+    "Trick or treat\u2026 or tortoise?",
+    "Cassini, Lord of the Yard",
+    "Something wicked this way crawls",
+    "Shell yeah, it's Halloween",
+    "The Midnight Munch",
+    "It came from the burrow",
+    "Night of the Living Shell",
+    "The shell never lies",
+    "Haunted by hibiscus",
+    "Ancient. Armored. Angry about lettuce.",
+    "Happy Halloween"];
+  let theme = "", spookyEls = null, spookyTimer = null;
+  function setTheme(t) {
+    if (t === theme) return;
+    theme = t;
+    document.body.classList.toggle("halloween", t === "halloween");
+    document.body.classList.toggle("christmas", t === "christmas");
+    clearInterval(spookyTimer);
+    stopChristmas();
+    if (t === "christmas") startChristmas();
+    if (t !== "halloween") { if (spookyEls) spookyEls.forEach(e => e.remove()); spookyEls = null; return; }
+    const amb = $("#ambient");
+    const mk = (cls) => { const e = document.createElement("div"); e.className = cls; amb.appendChild(e); return e; };
+    spookyEls = [mk("spooky-tint"), mk("spooky-fog fog1"), mk("spooky-fog fog2"), mk("spooky-vignette"),
+                 mk("spooky-flash"), mk("spooky-caption")];
+    spookyTimer = setInterval(() => {      // lightning + bats at random
+      if (effectiveBrightness() === 0) return;
+      if (Math.random() < 0.18) lightning();
+      if (Math.random() < 0.3) {           // a pair of glowing eyes blinks open in the dark
+        const eyes = document.createElement("div");
+        eyes.className = "spooky-eyes";
+        const size = 14 + Math.random() * 22;
+        eyes.style.setProperty("--es", size + "px");
+        const edge = Math.random() < 0.5;   // mostly hug the screen edges
+        eyes.style.left = (edge ? (Math.random() < 0.5 ? 3 + Math.random() * 14 : 80 + Math.random() * 14) : 20 + Math.random() * 55) + "%";
+        eyes.style.top = (8 + Math.random() * 62) + "%";
+        eyes.style.setProperty("--ec", Math.random() < 0.7 ? "#ffb000" : "#ff2a2a");
+        eyes.innerHTML = "<i></i><i></i>";
+        amb.appendChild(eyes); setTimeout(() => eyes.remove(), 4200);
+      }
+      if (Math.random() < 0.22) {
+        const b = document.createElement("div");
+        b.className = "spooky-bat"; b.textContent = "\ud83e\udd87";
+        b.style.top = (5 + Math.random() * 55) + "%";
+        b.style.fontSize = (40 + Math.random() * 60) + "px";
+        b.style.animationDuration = (5 + Math.random() * 4) + "s";
+        amb.appendChild(b); setTimeout(() => b.remove(), 10000);
+      }
+    }, 2500);
+  }
+  /* Christmas montage: same person-checked pool, snow + twinkle lights + festive turtle captions. */
+  const XMAS_LINES = [
+    "Merry Christmas from Cassini", "Shell-ebrate good times", "Have a turtley wonderful Christmas",
+    "Tortoise the season to be jolly", "Deck the shells with holly", "All I want for Christmas is lettuce",
+    "Slow night, holy night", "Jingle shells, jingle shells", "Shell yeah, it's Christmas",
+    "Happy Holidays from the yard", "Cassini's nice list: lettuce, dandelions, hibiscus",
+    "Santa Claws is coming to town", "Dashing through the yard\u2026 slowly", "Silent night, slow night",
+    "O Come All Ye Tortoise", "Fa la la la la, la la la lettuce", "Tis the season to be shell-fish",
+    "Slow-motion sleigh ride", "Away in a burrow", "Rudolph who? Meet Cassini", "Let it snow\u2026 he'll wait",
+    "A very merry shell-ebration", "Holly jolly tortoise", "Wishing you a shell of a good time",
+    "The Twelve Days of Lettuce", "He's making a list. Checking it twice. Slowly.", "Snow joke: he's still coming",
+    "Tortoise the halls", "Sleigh bells ring, are you listenin'?", "Ho ho hold on, I'm almost there",
+    "Cozy in his shell", "Season's greetings from the burrow", "Peace on earth, good will to tortoises",
+    "Merry Christmas to all, and to all a good shell", "Happy Holidays"];
+  const XMAS_EMERGE = ["Cassini's out for a stroll\u2026", "A visitor in the yard!", "Look who's up!",
+    "Spotted: one very festive tortoise", "Surprise guest at the window", "Cassini is on the move"];
+  const XMAS_COLORS = ["#ff3b3b", "#ffd23b", "#3bff6a", "#3ba8ff", "#ff5fd2"];
+  let xmasEls = [], xmasTimer = null;
+  function startChristmas() {
+    const amb = $("#ambient");
+    const lights = document.createElement("div");   // just a string of twinkling bulbs along the top
+    lights.className = "xmas-lights"; amb.appendChild(lights); xmasEls.push(lights);
+    for (let i = 0; i < 26; i++) {
+      const b = document.createElement("i");
+      b.style.setProperty("--bc", XMAS_COLORS[i % XMAS_COLORS.length]);
+      b.style.animationDelay = (-Math.random() * 3) + "s";
+      b.style.marginTop = (i % 2 ? 10 : 0) + "px";
+      lights.appendChild(b);
+    }
+  }
+  function stopChristmas() {
+    clearInterval(xmasTimer);
+    xmasEls.forEach(e => e.remove()); xmasEls = [];
+    document.querySelectorAll(".xmas-sleigh").forEach(e => e.remove());
+    hideSanta();
+    $("#takeover").classList.remove("xmas-tk");
+  }
+  /* Hidden Santa: a small Santa tucked somewhere on some slides; tapping it finds him. */
+  let santaEl = null, santaFound = 0;
+  try { santaFound = parseInt(localStorage.getItem("santaFound") || "0", 10) || 0; } catch { /* no storage */ }
+  function hideSanta() { if (santaEl) { santaEl.remove(); santaEl = null; } }
+  function placeSanta() {
+    hideSanta();
+    return;  // toned down: no hidden Santa
+    const el = document.createElement("div");
+    el.className = "xmas-santa";
+    el.textContent = "\ud83c\udf85";
+    const sz = 34 + Math.random() * 26;
+    el.style.fontSize = sz + "px";
+    el.style.left = (4 + Math.random() * 86) + "%";
+    el.style.top = (14 + Math.random() * 72) + "%";
+    el.style.transform = `rotate(${(Math.random() * 50 - 25) | 0}deg)`;
+    const found = (e) => {
+      e.stopPropagation(); e.preventDefault();
+      if (el.classList.contains("found")) return;
+      santaFound++;
+      try { localStorage.setItem("santaFound", String(santaFound)); } catch { /* no storage */ }
+      el.classList.add("found");
+      el.textContent = "\ud83c\udf85 Ho ho ho! You found Santa! (" + santaFound + ")";
+      setTimeout(() => { if (santaEl === el) hideSanta(); }, 2600);
+    };
+    el.addEventListener("pointerdown", found);
+    el.addEventListener("click", (e) => e.stopPropagation());
+    $("#ambient").appendChild(el);
+    santaEl = el;
+  }
+  function xmasCaption() {
+    return;  // toned down: lights only, no text
+    const c = $("#ambient .xmas-caption");
+    if (!c) return;
+    c.textContent = XMAS_LINES[(Math.random() * XMAS_LINES.length) | 0];
+    c.classList.remove("go"); void c.offsetWidth; c.classList.add("go");
+  }
+  function xmasTakeover() {
+    const tk = $("#takeover");
+    tk.classList.remove("xmas-tk");
+    return;  // toned down: normal takeover during Christmas
+    let e = tk.querySelector(".xmas-emerge");
+    if (!e) { e = document.createElement("div"); e.className = "xmas-emerge"; tk.appendChild(e); }
+    e.textContent = XMAS_EMERGE[(Math.random() * XMAS_EMERGE.length) | 0];
+    e.classList.remove("go"); void e.offsetWidth; e.classList.add("go");
+  }
+  function lightning() {            // screen flash + the real lights (bookcase flare, shed strobe)
+    document.querySelectorAll(".spooky-flash").forEach(f => {
+      f.classList.remove("go"); void f.offsetWidth; f.classList.add("go");
+    });
+    fetch("/mirror/api/halloween/lightning", { method: "POST" }).catch(() => {});
+  }
+  const EMERGE_LINES = ["He emerges\u2026", "Look who's awake\u2026", "Something moved in the yard",
+    "He has been spotted\u2026", "The shell stirs", "Cassini walks tonight"];
+  function spookyTakeover() {
+    const tk = $("#takeover");
+    tk.classList.toggle("spooky-tk", theme === "halloween");
+    if (theme !== "halloween") return;
+    if (!tk.querySelector(".spooky-flash")) {
+      const f = document.createElement("div"); f.className = "spooky-flash"; tk.appendChild(f);
+      const e = document.createElement("div"); e.className = "spooky-emerge"; tk.appendChild(e);
+    }
+    const e = tk.querySelector(".spooky-emerge");
+    e.textContent = EMERGE_LINES[(Math.random() * EMERGE_LINES.length) | 0];
+    e.classList.remove("go"); void e.offsetWidth; e.classList.add("go");
+    lightning();
+  }
+  function spookyCaption() {
+    if (theme !== "halloween" || !spookyEls) return;
+    const c = spookyEls[5];
+    c.textContent = SPOOKY_LINES[(Math.random() * SPOOKY_LINES.length) | 0];
+    c.classList.remove("go"); void c.offsetWidth; c.classList.add("go");
+  }
   async function loadSlides() {
     try {
       const d = await (await fetch("/mirror/api/slideshow")).json();
+      setTheme(new URLSearchParams(location.search).get("theme") ?? d.theme ?? "");
       slides = (d.slides || []).map(s => s.url).filter(Boolean);
       LIVE_EVERY.v = d.live_every || 4;
       liveUrl = d.live_url || liveUrl;
@@ -163,7 +364,7 @@
     $("#live-badge").hidden = true;
     if (effectiveBrightness() === 0) return;  // screen is dark -- don't decode/fetch
     slideCount++;
-    const isLive = slideCount % LIVE_EVERY.v === 0;
+    const isLive = theme !== "halloween" && slideCount % LIVE_EVERY.v === 0;  // montage: curated frames only
     let url;
     if (isLive) {
       url = liveUrl + "?t=" + Date.now();
@@ -179,6 +380,9 @@
       incoming.classList.toggle("kb", !isLive);   // no Ken Burns pan on the live frame
       outgoing.classList.remove("on", "kb");
       showA = !showA;
+      spookyCaption();
+      xmasCaption();
+      placeSanta();
       if (isLive) {
         $("#live-badge").hidden = false;
         // keep the frame actually live: refresh it in place until the next slide
@@ -193,7 +397,8 @@
     pre.onerror = () => {};
     pre.src = url;
   }
-  setInterval(nextSlide, 15000);
+  // First run is deferred: nextSlide needs helpers (effectiveBrightness...) defined further down this file.
+  setTimeout(function loop() { nextSlide(); setTimeout(loop, theme === "halloween" ? 5000 : 15000); }, 1500);
 
   /* ---------- menu + hotspot ---------- */
   let menuTimer, viewIdle;
@@ -486,6 +691,7 @@
           ${single ? "" : `<span class="cas-arrow">→</span>
           <span class="cas-depart">▼ ${clock(s.end)}</span>
           <span class="cas-dur">${fmtDur(s.duration_s)}</span>`}
+          ${s.already_there ? `<span class="cas-badge pending">⏱ already there</span>` : ""}
         </div>
         <div class="cas-meta">${s.frames} detection${single ? "" : "s"} · peak ${Math.round((s.peak_score || 0) * 100)}%</div>
         <div class="cas-frames">

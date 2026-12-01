@@ -37,6 +37,7 @@ import asyncio
 import base64
 import datetime as dt
 import logging
+import os
 import time
 from zoneinfo import ZoneInfo
 
@@ -52,9 +53,13 @@ from .models import (
     get_departure,
     get_last_shed_detection_created,
     get_session_check,
+    get_shed_detections_for_day,
+    get_shed_entries,
     save_departure,
     save_session_check,
     save_shed_detection,
+    save_shed_entry,
+    shed_sessions,
 )
 from .sessionize import MIN_PROB, departure_frames, peak_frame_path, recent_sessions
 from .vision import VisionError, analyze_departure
@@ -119,12 +124,26 @@ def _persist_scan_frame(data: bytes, ts: dt.datetime) -> str:
     _mkdirs_readable(p.parent, base)
     p.write_bytes(data)
     _chmod_readable(p)
+    # The web container runs as root; a root-owned file picks up the dir's ACL
+    # (group adm: ---) and the host-side mirror (scott, in adm) can't read it.
+    # Hand it to the directory's owner, like the host ingest's own files.
+    try:
+        st = p.parent.stat()
+        os.chown(p, st.st_uid, st.st_gid)
+    except OSError:
+        log.warning("could not chown scan frame %s", p)
     return str(p)
 
 
 async def _detect_tortoise(image_bytes: bytes, prompts: list[str] | None = None) -> dict | None:
+    hits = await _detect_all(image_bytes, prompts)
+    return hits[0] if hits else None
+
+
+async def _detect_all(image_bytes: bytes, prompts: list[str] | None = None) -> list[dict]:
+    """Every OWLv2 hit above the broad 0.05 net, best first."""
     if not settings.ml_service_url:
-        return None
+        return []
     body = {
         "image": base64.b64encode(image_bytes).decode("ascii"),
         "prompts": prompts or settings.shed_scan_prompts,
@@ -134,8 +153,7 @@ async def _detect_tortoise(image_bytes: bytes, prompts: list[str] | None = None)
         resp = await client.post(settings.ml_service_url.rstrip("/") + "/detect/locate",
                                  json=body)
     resp.raise_for_status()
-    hits = resp.json().get("hits", [])
-    return hits[0] if hits else None
+    return resp.json().get("hits", [])
 
 
 def _cassini_confirmed_home(within_seconds: float) -> bool:
@@ -679,7 +697,205 @@ class SessionVerifier:
                  s["end"], verified, hit["score"] if hit else None)
 
 
+def _near(ref: list[float], box: list[float], factor: float) -> bool:
+    """Is ``box``'s center within ``factor`` box-sizes of ``ref``'s center?"""
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    rx, ry = (ref[0] + ref[2]) / 2, (ref[1] + ref[3]) / 2
+    size = max(box[2] - box[0], box[3] - box[1], ref[2] - ref[0], ref[3] - ref[1])
+    return ((cx - rx) ** 2 + (cy - ry) ** 2) ** 0.5 <= factor * size
+
+
+async def walk_back(frames: list[tuple[int, str]], probe, first_box: list[float], stride: int,
+                    stop_misses: int, min_score: float, near_factor: float):
+    """Track the tortoise backward from a visit's first hit through ``frames``
+    (newest-first, all earlier than that hit) to find where his presence begins.
+
+    OWLv2's score decays as he is occluded (walking out from behind the plant
+    it falls 0.86 -> 0.15 over ~30s) while a fixed-position false hit stays
+    ~0.07-0.09, so a bare score threshold loses him early. Instead a frame
+    counts when it has a hit scoring >= ``min_score`` whose box is near the box
+    last accepted -- the track, not the score, is the evidence.
+
+    ``probe(path)`` returns that frame's hits (``[{score, box}]``). Coarse pass
+    checks every ``stride``-th frame and stops after ``stop_misses``
+    consecutive misses; a fine pass then checks the frames between the last
+    accepted one and the next coarse position, repeating while it keeps finding
+    him. Returns ``(best_idx | None, score | None, empty_idx | None, checked,
+    reached_limit)`` -- ``reached_limit`` means the track ran to the end of
+    ``frames``, i.e. he was already there, not arriving."""
+    n = len(frames)
+    memo: dict[int, list[dict]] = {}
+    ref = list(first_box)
+    best: int | None = None
+    best_score: float | None = None
+
+    async def accept(i: int) -> bool:
+        nonlocal ref, best_score
+        if i not in memo:
+            memo[i] = await probe(frames[i][1])
+        for h in memo[i]:  # best score first
+            if h["score"] >= min_score and _near(ref, h["box"], near_factor):
+                ref, best_score = list(h["box"]), h["score"]
+                return True
+        return False
+
+    misses = 0
+    i = 0
+    while i < n and misses < stop_misses:
+        if await accept(i):
+            best, misses = i, 0
+        else:
+            misses += 1
+        i += stride
+
+    while True:
+        first = (best if best is not None else -1) + 1
+        found = False
+        for j in range(first, min(first + stride - 1, n)):
+            if await accept(j):
+                best, found = j, True
+        if not found:
+            break
+
+    empty = (best + 1) if best is not None else 0
+    return (best, best_score if best is not None else None, empty if empty < n else None,
+            len(memo), best is not None and best + stride >= n)
+
+
+def _read_bytes(path: str) -> bytes:
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def _frames_before(ts_ms: int, max_seconds: float, max_gap_seconds: float = 0.0
+                   ) -> tuple[list[tuple[int, str]], bool]:
+    """Saved shed-cam frames in the ``max_seconds`` before ``ts_ms``, newest first.
+
+    The list is cut at the first gap longer than ``max_gap_seconds`` (0 = no
+    cut): the camera reboots ~40x/day and comes back at a different pan/tilt,
+    so frames across such a gap may show a different view and a box track
+    can't be trusted across it. Returns ``(frames, cut_by_gap)``."""
+    session = SessionLocal()
+    try:
+        rows = (
+            session.query(shed_camera.timestamp, shed_camera.path)
+            .filter(shed_camera.timestamp < ts_ms)
+            .filter(shed_camera.timestamp >= ts_ms - int(max_seconds * 1000))
+            .order_by(shed_camera.timestamp.desc())
+            .all()
+        )
+    finally:
+        session.close()
+    frames = [(r.timestamp, r.path) for r in rows if r.path]
+    if not max_gap_seconds or not frames:
+        return frames, False
+    gap_ms = max_gap_seconds * 1000
+    prev = ts_ms
+    for i, (t, _) in enumerate(frames):
+        if prev - t > gap_ms:
+            return frames[:i], True
+        prev = t
+    return frames, False
+
+
+def _first_hit_box(ts_ms: int) -> list[float] | None:
+    dets = get_shed_detections_for_day(ts_ms, ts_ms + 1)
+    return dets[0]["box"] if dets else None
+
+
+class ShedEntryWalker:
+    """Background poller: for each recent shed-cam visit without a result yet,
+    walk backward from its first scanner hit to find the true entry frame
+    (see ``walk_back``). One walk per visit, cached in ``shed_session_entry``.
+    Needs no settling time -- a visit's first hit is fixed the moment it
+    exists, and the frames before it are already on disk."""
+
+    def __init__(self) -> None:
+        self._task: asyncio.Task | None = None
+
+    async def start_poll(self) -> None:
+        if not settings.shed_entry_enabled:
+            return
+        if self._task and not self._task.done():
+            return
+        self._task = asyncio.create_task(self._loop(), name="naturalist-shed-entry-walker")
+
+    async def stop_poll(self) -> None:
+        if self._task:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+            self._task = None
+
+    async def _loop(self) -> None:
+        while True:
+            try:
+                await self._check_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - keep the poller alive across errors
+                log.exception("shed entry walker tick failed")
+            await asyncio.sleep(settings.shed_entry_poll_seconds)
+
+    async def _check_once(self) -> None:
+        if not settings.ml_service_url:
+            return
+        now_ms = int(time.time() * 1000)
+        cutoff = now_ms - settings.shed_entry_lookback_days * 86_400_000
+        gap_ms = int(settings.shed_session_gap_seconds * 1000)
+        # Fetch one gap earlier so a visit straddling the cutoff isn't mistaken
+        # for a new one starting at its first in-window hit.
+        dets = await run_in_threadpool(get_shed_detections_for_day, cutoff - gap_ms, now_ms + 1)
+        sessions = [s for s in shed_sessions(dets, settings.shed_session_gap_seconds)
+                    if s["start"] >= cutoff]
+        if not sessions:
+            return
+        done = await run_in_threadpool(get_shed_entries, cutoff, now_ms + 1)
+        for s in sessions:
+            if s["start"] in done:
+                continue
+            if not await self._walk(s):
+                return  # ml_service trouble -- stop this tick, retry next one
+
+    async def _probe(self, path: str) -> list[dict]:
+        try:
+            data = await run_in_threadpool(_read_bytes, path)
+        except OSError:
+            return []  # unreadable frame counts as a miss, doesn't abort the walk
+        return await _detect_all(data)  # httpx/ValueError propagate to _walk
+
+    async def _walk(self, s: dict) -> bool:
+        frames, cut = await run_in_threadpool(
+            _frames_before, s["start"], settings.shed_entry_max_seconds, settings.shed_entry_max_gap_seconds)
+        try:
+            first_box = (await run_in_threadpool(_first_hit_box, s["start"])) or [0, 0, 1e9, 1e9]
+            best, score, empty, checked, limit = await walk_back(
+                frames, self._probe, first_box, settings.shed_entry_coarse_stride,
+                settings.shed_entry_stop_misses, settings.shed_entry_min_score,
+                settings.shed_entry_near_factor)
+        except (httpx.HTTPError, ValueError) as exc:
+            log.warning("OWLv2 call failed during shed entry walk: %s", exc)
+            return False
+        if best is None:
+            entry_ts, entry_path, entry_score = s["start"], s["first_path"], s["first_score"]
+        else:
+            (entry_ts, entry_path), entry_score = frames[best], score
+        e_ts, e_path = frames[empty] if empty is not None else (None, None)
+        await run_in_threadpool(
+            save_shed_entry, session_start=s["start"], entry_ts=entry_ts, entry_path=entry_path,
+            entry_score=entry_score, empty_ts=e_ts, empty_path=e_path, frames_checked=checked,
+            reached_limit=int(limit and not cut))  # a gap-cut list ending isn't "already there"
+        log.info("shed entry walk: visit %s -> entry %s (%.0fs before first hit)%s, %d frames checked",
+                 s["start"], entry_ts, (s["start"] - entry_ts) / 1000.0,
+                 " [already there: track ran to the window limit]" if limit and not cut
+                 else (" [cut at a camera gap]" if cut else ""), checked)
+        return True
+
+
 watcher = DepartureWatcher()
 shed_scanner = ShedScanner()
 session_verifier = SessionVerifier()
+shed_entry_walker = ShedEntryWalker()
 mirror_presence = MirrorHolePresence()

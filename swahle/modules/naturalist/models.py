@@ -106,6 +106,26 @@ class shed_detection(PerceptionBase):
     created = Column(BigInteger)
 
 
+class shed_session_entry(PerceptionBase):
+    """Backward-walk result for a shed-cam visit: the earliest saved frame in
+    which OWLv2 still finds him, found by stepping back from the visit's first
+    scanner hit (which lags his real arrival -- the scanner samples ~1 frame in
+    10). Keyed by the visit's first-hit ts (``session_start``), which is fixed
+    once the visit exists. ``entry_*`` is the true entry frame; ``empty_*`` is
+    the frame just before it, where he is not found.
+    """
+    __tablename__ = "shed_session_entry"
+    session_start = Column(BigInteger, primary_key=True)
+    entry_ts = Column(BigInteger)
+    entry_path = Column(String(512))
+    entry_score = Column(Float)
+    empty_ts = Column(BigInteger)
+    empty_path = Column(String(512))
+    frames_checked = Column(Integer)
+    reached_limit = Column(Integer)   # 1 = track ran to the walk window's limit: already there, not arriving
+    created = Column(BigInteger)
+
+
 def ensure_tables() -> None:
     PerceptionBase.metadata.create_all(engine, checkfirst=True)
 
@@ -274,12 +294,75 @@ def shed_sessions(detections: list[dict], gap_seconds: float) -> list[dict]:
         s.update(
             duration_s=(s["end"] - s["start"]) / 1000.0,
             frames=len(hits),
+            first_path=hits[0]["path"], first_score=hits[0]["score"],
             peak_score=peak["score"],
             keyframes={"first": hits[0]["image_url"], "peak": peak["image_url"],
                        "last": hits[-1]["image_url"]},
         )
         out.append(s)
     return out
+
+
+def get_shed_entries(start_ms: int, end_ms: int) -> dict[int, dict]:
+    """Walk results for visits whose first hit is in [start_ms, end_ms), by session_start."""
+    session = SessionLocal()
+    try:
+        rows = (
+            session.query(shed_session_entry)
+            .filter(shed_session_entry.session_start >= start_ms)
+            .filter(shed_session_entry.session_start < end_ms)
+            .all()
+        )
+        return {r.session_start: {
+            "ts": r.entry_ts, "score": r.entry_score,
+            "image_url": _shed_path_to_url(r.entry_path),
+            "entry_path": r.entry_path, "empty_path": r.empty_path,
+            "empty_ts": r.empty_ts,
+            "empty_image_url": _shed_path_to_url(r.empty_path),
+            "frames_checked": r.frames_checked,
+            "already_there": bool(r.reached_limit),
+        } for r in rows}
+    finally:
+        session.close()
+
+
+def save_shed_entry(*, session_start: int, entry_ts: int, entry_path: str, entry_score: float,
+                    empty_ts: int | None, empty_path: str | None, frames_checked: int,
+                    reached_limit: int = 0) -> None:
+    session = SessionLocal()
+    try:
+        row = session.get(shed_session_entry, int(session_start))
+        if row is None:
+            row = shed_session_entry(session_start=int(session_start))
+            session.add(row)
+        row.entry_ts, row.entry_path, row.entry_score = int(entry_ts), entry_path, entry_score
+        row.empty_ts, row.empty_path = empty_ts, empty_path
+        row.frames_checked, row.reached_limit = frames_checked, reached_limit
+        row.created = int(dt.datetime.now().timestamp() * 1000)
+        session.commit()
+    finally:
+        session.close()
+
+
+def apply_shed_entries(sessions: list[dict], entries: dict[int, dict]) -> None:
+    """Fold backward-walk results into shed sessions in place: ``start`` becomes
+    the true entry time, the first keyframe the entry frame, and the frame
+    before it (if any) is exposed as ``keyframes["before"]``. Sessions without
+    a walk yet (or whose walk found nothing earlier) are left as the first hit."""
+    for s in sessions:
+        e = entries.get(s["start"])
+        if not e or not e.get("image_url"):
+            continue
+        s["first_hit"] = s["start"]
+        s["entry"] = e
+        s["already_there"] = e.get("already_there", False)
+        # A track that ran to the walk limit means he was sitting there, not
+        # arriving -- keep "first seen" honest and let the UI say so.
+        if e["ts"] and e["ts"] < s["start"] and not s["already_there"]:
+            s["start"] = e["ts"]
+            s["duration_s"] = (s["end"] - s["start"]) / 1000.0
+        s["keyframes"]["first"] = e["image_url"]
+        s["keyframes"]["before"] = e.get("empty_image_url")
 
 
 def get_last_shed_detection_created() -> int | None:

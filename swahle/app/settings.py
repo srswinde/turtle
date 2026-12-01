@@ -191,6 +191,16 @@ class Settings(BaseSettings):
     shed_scan_prompts: list[str] = ["a tortoise", "a turtle shell"]
     shed_scan_hit_cooldown_seconds: float = 300.0  # min gap between logged hits (avoid spam while he lingers)
     shed_session_gap_seconds: float = 600.0     # gap between shed hits that starts a new visit
+    # Backward walk: find a visit's true entry frame by stepping back from its first hit.
+    shed_entry_enabled: bool = True
+    shed_entry_poll_seconds: float = 60.0
+    shed_entry_lookback_days: int = 2           # only walk visits this recent (no automatic history backfill)
+    shed_entry_max_seconds: float = 600.0       # never walk back further than this before the first hit
+    shed_entry_coarse_stride: int = 5           # check every Nth saved frame (~2s apart), then refine
+    shed_entry_max_gap_seconds: float = 45.0    # cut the walk at a frame gap this long (camera reboot -> view may differ)
+    shed_entry_stop_misses: int = 3             # consecutive coarse misses that end the walk
+    shed_entry_min_score: float = 0.12          # low on purpose: occluded score decays to ~0.15; location is the real gate
+    shed_entry_near_factor: float = 2.0         # a hit counts if its center is within this many box-sizes of the last accepted box
     shed_scan_daylight_start_hour: int = 8      # Arizona local time; matches the OWLv2 spot-mining window
     shed_scan_daylight_end_hour: int = 21
 
@@ -318,6 +328,7 @@ class Settings(BaseSettings):
     mirror_slide_window_days: int = 60     # how far back to draw slideshow candidates
     mirror_slide_person_threshold: float = 0.2   # OWLv2 "person" score that rejects a slide
     mirror_slide_rebuild_seconds: int = 10800    # pool re-vet cadence (3h)
+    mirror_theme: str = "auto"            # "auto" (Halloween on Oct 31, Christmas lights Dec 1-26) | "halloween" | "christmas" (forced) | "off"
     mirror_slide_live_every: int = 4       # every Nth slide is a fresh live hole-cam frame
     mirror_reopen_ttl: int = 120          # takeover length when a tray icon is tapped open
     mirror_tick_seconds: int = 10         # state reconcile / expiry cadence

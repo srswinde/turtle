@@ -79,6 +79,27 @@ def get_verdicts(paths: list[str]) -> dict[str, str]:
         session.close()
 
 
+def get_ok_map(paths: list[str]) -> dict[str, bool]:
+    """``{path: ok}`` for frames already vetted (``ok`` False = person/unreadable)."""
+    if not paths:
+        return {}
+    out: dict[str, bool] = {}
+    session = SessionLocal()
+    try:
+        for i in range(0, len(paths), 500):
+            rows = (
+                session.query(mirror_slide.path, mirror_slide.ok, mirror_slide.reason)
+                .filter(mirror_slide.path.in_(paths[i:i + 500]))
+                .all()
+            )
+            for r in rows:
+                if r.reason != "unreadable":
+                    out[r.path] = bool(r.ok)
+        return out
+    finally:
+        session.close()
+
+
 def save_verdict(*, path: str, ts: int, score: float, ok: bool, reason: str) -> None:
     session = SessionLocal()
     try:
