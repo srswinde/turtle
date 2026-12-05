@@ -76,3 +76,33 @@ def test_voltage_step_detection():
     ev = derive_events([r(0, 13.06, -1.5), r(15_000, 13.25, -1.5), r(30_000, 13.24, -1.5)],
                        now_ms=30_000)
     assert [e["type"] for e in ev["events"]] == ["voltage_step"]
+
+
+def test_link_monitor_idle_disconnect_and_resistive():
+    from modules.solar.link_check import LinkMonitor, LINK_IDLE_SECONDS, LINK_MIN_SAMPLES
+
+    m = LinkMonitor()
+
+    def pair(ts, mv, ma, sv, sa, state="float"):
+        m.feed_shunt({"ts": ts, "voltage": sv, "current": sa})
+        m.feed_mppt({"ts": ts, "battery_voltage": mv, "battery_current": ma,
+                     "device_state_name": state}, now=ts / 1000)
+
+    for k in range(0, int(LINK_IDLE_SECONDS) + 20, 10):          # float with battery cut off
+        pair(k * 1000, 13.5, 0.7, 12.9, 0.0)
+    assert m.status()["level"] == "disconnected"
+    pair(10_000_000, 12.9, 0.7, 12.9, 0.2)                       # reconnected
+    assert m.status()["level"] == "ok"
+
+    for k in range(LINK_MIN_SAMPLES + 1):                        # 0.6 V at 11 A = 55 mOhm
+        pair(20_000_000 + k * 1000, 13.9, 11.0, 13.3, 10.8, state="bulk")
+    st = m.status()
+    assert st["level"] == "resistive" and 50 <= st["mohm"] <= 60
+
+    m2 = LinkMonitor()
+    m2.feed_shunt({"ts": 0, "voltage": 13.3, "current": 10.0})
+    for k in range(LINK_MIN_SAMPLES + 1):                        # 0.1 V at 10 A = 10 mOhm: healthy
+        m2.feed_shunt({"ts": k * 1000, "voltage": 13.3, "current": 9.9})
+        m2.feed_mppt({"ts": k * 1000, "battery_voltage": 13.4, "battery_current": 10.0,
+                      "device_state_name": "bulk"}, now=k)
+    assert m2.status()["level"] == "ok"

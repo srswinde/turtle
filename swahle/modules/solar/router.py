@@ -23,6 +23,7 @@ from .models import (
     shunt_readings_since,
 )
 from .events import derive_events, is_step
+from .link_check import link_monitor
 from .low_voltage import low_voltage_guard
 from .victron import (
     VictronDecodeError,
@@ -105,6 +106,7 @@ async def solar_hook(request: Request, token: str = ""):
         stored = await run_in_threadpool(save_shunt_reading, device_id, entry)
         prev = _last_shunt.get(device_id)
         _last_shunt[device_id] = stored
+        link_monitor.feed_shunt(stored)
         if prev is not None and is_step(prev, stored):
             log.warning("shunt voltage step %.2f -> %.2f V at steady %.2f A: a battery or "
                         "connection dropped out/rejoined the bus", prev["voltage"],
@@ -115,6 +117,7 @@ async def solar_hook(request: Request, token: str = ""):
             log.error("low-voltage guard failed: %s", exc)
     else:
         stored = await run_in_threadpool(save_reading, device_id, entry)
+        link_monitor.feed_mppt(stored)
     return JSONResponse({"ok": True, "reading": stored})
 
 
@@ -128,6 +131,11 @@ async def solar_page(request: Request):
 @router.get("/api/solar/cutoff")
 async def solar_cutoff():
     return JSONResponse(low_voltage_guard.status())
+
+
+@router.get("/api/solar/link")
+async def solar_link():
+    return JSONResponse(link_monitor.status())
 
 
 @router.get("/api/solar/latest")

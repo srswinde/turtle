@@ -514,6 +514,19 @@
         }
       } catch (e) { /* banner is advisory */ }
 
+      try {
+        const link = await (await fetch('/app/api/solar/link')).json();
+        if (link.level === 'disconnected') {
+          html += `<div class="card" style="border-color:#c0392b"><strong>🔌 Charger disconnected from battery.</strong>
+            The MPPT reads ${link.gap_v.toFixed(2)} V above the shunt with no battery current for ${Math.round(link.idle_seconds / 60)} min.
+            The panels are feeding the loads and the battery is not charging. Check the battery/shunt connections.</div>`;
+        } else if (link.level === 'resistive') {
+          html += `<div class="card" style="border-color:#e67e22"><strong>🔥 High-resistance joint in the charge path.</strong>
+            ${link.mohm} mΩ between MPPT and battery (healthy is under ${link.max_mohm}). At 10 A that is
+            ${(link.mohm * 10 * 10 / 1000).toFixed(0)} W of heat in a bad lug or connection.</div>`;
+        }
+      } catch (e) { /* banner is advisory */ }
+
       html += `<div id="step-alert"></div>`;
 
       if (haveSolar) {
