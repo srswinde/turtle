@@ -15,7 +15,9 @@ import statistics
 import time
 from collections import deque
 
-LINK_IDLE_GAP = 0.4          # V
+from app.settings import settings
+
+LINK_IDLE_GAP = 0.4          # V per 12 V battery (x settings.bank_series: the charger setpoint scales)
 LINK_IDLE_AMPS = 0.3         # A: shunt current counted as "idle"
 LINK_IDLE_SECONDS = 600.0
 LINK_MIN_AMPS = 7.0          # MPPT current for a resistance sample
@@ -51,7 +53,7 @@ class LinkMonitor:
             if len(self._ohms) >= LINK_MIN_SAMPLES:
                 self.ohms = round(statistics.median(self._ohms), 4)
         charging = reading.get("device_state_name") not in (None, "off")
-        if charging and gap >= LINK_IDLE_GAP and abs(s["current"]) < LINK_IDLE_AMPS:
+        if charging and gap >= LINK_IDLE_GAP * settings.bank_series and abs(s["current"]) < LINK_IDLE_AMPS:
             if self._idle_since is None:
                 self._idle_since = now
             self.idle_for = now - self._idle_since
@@ -69,7 +71,7 @@ class LinkMonitor:
         return {"level": level, "gap_v": self.gap_v,
                 "mohm": None if self.ohms is None else round(self.ohms * 1000),
                 "idle_seconds": round(self.idle_for), "max_mohm": round(LINK_MAX_OHMS * 1000),
-                "idle_gap_v": LINK_IDLE_GAP}
+                "idle_gap_v": LINK_IDLE_GAP * settings.bank_series}
 
 
 link_monitor = LinkMonitor()

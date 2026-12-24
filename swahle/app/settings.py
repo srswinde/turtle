@@ -136,10 +136,18 @@ class Settings(BaseSettings):
     # until the bank is back above lv_resume_volts for lv_resume_seconds. The latch
     # only stops re-cutting; loads are never switched back on automatically.
     lv_cutoff_enabled: bool = True
-    lv_warn_volts: float = 12.4          # warning only (status/log), no action
-    lv_cut_volts: float = 12.2           # LiFePO4 bottom knee is ~12.0 V
+    # Bank layout. 2026-12-24: converted from one 12 V bank to two 12.8 V LiFePO4
+    # batteries in series (24 V). bank_series scales the voltage-based heuristics in
+    # events.py / link_check.py and the solar page; the lv_* values below are absolute
+    # volts for the CURRENT bank (they were 12.4 / 12.2 / 13.0 at 12 V). Readings older
+    # than bank_changeover_ms are judged as a 12 V bank so history doesn't read as a
+    # 7-day low-voltage episode. The shunt was dark ~18:06-19:51 local while rewired.
+    bank_series: int = 2
+    bank_changeover_ms: int = 1798138000000   # unix ms, between the last 12 V and first 24 V reading
+    lv_warn_volts: float = 24.8          # warning only (status/log), no action
+    lv_cut_volts: float = 24.4           # LiFePO4 bottom knee is ~24.0 V (2 x 12.0)
     lv_trip_seconds: float = 120.0       # must stay below for this long (ignores pump sag)
-    lv_resume_volts: float = 13.0
+    lv_resume_volts: float = 26.0
     lv_resume_seconds: float = 600.0
     lv_cut_devices: list[str] = ["light", "pump"]    # device-registry ids
     lv_recut_seconds: float = 60.0       # while latched, re-assert "off" at most this often

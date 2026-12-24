@@ -125,6 +125,7 @@ async def solar_hook(request: Request, token: str = ""):
 async def solar_page(request: Request):
     return templates.TemplateResponse(request, "solar.html", {
         "devices": settings.solar_devices,
+        "bank_series": settings.bank_series,
     })
 
 

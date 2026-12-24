@@ -107,6 +107,7 @@
   <div class="tooltip" id="tooltip"></div>
 
   <script>
+    const BANK_SERIES = {{ bank_series }};   // 12 V batteries in series (2 = 24 V bank)
     const $ = (id) => document.getElementById(id);
     const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
     const fmtW = (w) => w == null ? '—' : Math.round(w).toLocaleString() + ' W';
@@ -415,9 +416,9 @@
       const meta = lineChart(rows, series, {
         ariaLabel: 'Battery voltage over time from the shunt and the solar charger',
         tickFmt: hours <= 24 ? {hour:'2-digit', minute:'2-digit'} : {month:'short', day:'numeric'},
-        unit: 'V', step: 1, domain: [11, 15], noFill: true,
+        unit: 'V', step: 1, domain: [11 * BANK_SERIES, 15 * BANK_SERIES], noFill: true,
         valueFmt: (v) => v.toFixed(2), tickValueFmt: (v) => v.toFixed(0),
-        refLines: [{ v: 12.0, color: cssVar('--bad'), label: '12.0 V: LiFePO4 knee' }],
+        refLines: [{ v: 12.0 * BANK_SERIES, color: cssVar('--bad'), label: (12.0 * BANK_SERIES).toFixed(1) + ' V: LiFePO4 knee' }],
       });
       card.innerHTML = legendHtml(series) + meta.svg;
       wireHover(card, meta, rows, series, fmtV);

@@ -11,6 +11,10 @@ or rejoined the bus.
 """
 from __future__ import annotations
 
+from app.settings import settings
+
+# Voltage thresholds below are per 12 V battery; scale(ts) multiplies them by the number
+# of batteries in series for readings taken after the 24 V changeover (see settings.bank_*).
 LOW_VOLTS = 12.0          # LiFePO4 knee; episode = voltage below this
 WARN_VOLTS = 12.4         # early-warning level, reported as "low"
 GAP_SECONDS = 300         # no shunt reading for this long = telemetry gap
@@ -18,6 +22,11 @@ STEP_VOLTS = 0.12         # voltage change between neighbouring readings that co
 STEP_MAX_DI = 0.3         # ...only if current moved less than this (A): not a load switching
 STEP_MAX_AMPS = 5.0       # ...and neither reading is a big charge/discharge transient
 STEP_WINDOW_MS = 120_000  # readings further apart than this are a gap, not a step
+
+
+def scale(ts: int | float) -> int:
+    """Batteries in series at time ts (ms): 1 before the 24 V changeover, bank_series after."""
+    return settings.bank_series if ts >= settings.bank_changeover_ms else 1
 
 
 def is_step(a: dict, b: dict) -> bool:
@@ -28,7 +37,8 @@ def is_step(a: dict, b: dict) -> bool:
     if ia is None or ib is None:
         return False
     return (0 < b["ts"] - a["ts"] <= STEP_WINDOW_MS
-            and abs(b["voltage"] - a["voltage"]) >= STEP_VOLTS
+            and scale(a["ts"]) == scale(b["ts"])      # not across the 12 V -> 24 V changeover
+            and abs(b["voltage"] - a["voltage"]) >= STEP_VOLTS * scale(b["ts"])
             and abs(ib - ia) <= STEP_MAX_DI
             and abs(ia) < STEP_MAX_AMPS and abs(ib) < STEP_MAX_AMPS)
 
@@ -91,8 +101,8 @@ def derive_events(rows: list[dict], *, now_ms: int, low: float = LOW_VOLTS,
                   gap_seconds: int = GAP_SECONDS) -> dict:
     rows = [r for r in rows if r.get("voltage") is not None]
     events: list[dict] = []
-    for e in _episodes(rows, lambda r: r["voltage"] < low):
-        events.append({"type": "low_voltage", **e, "threshold": low})
+    for e in _episodes(rows, lambda r: r["voltage"] < low * scale(r["ts"])):
+        events.append({"type": "low_voltage", **e, "threshold": low * scale(e["start_ts"])})
     for e in _episodes(rows, lambda r: (r.get("alarm") or 0) != 0):
         events.append({"type": "shunt_alarm", **e})
     for a, b in zip(rows, rows[1:]):
@@ -108,7 +118,8 @@ def derive_events(rows: list[dict], *, now_ms: int, low: float = LOW_VOLTS,
                        "last_v": rows[-1]["voltage"], "resume_v": None})
     events = _merge_gaps(_merge_low(events))
     events.sort(key=lambda e: e["start_ts"], reverse=True)
-    low_row = min(rows, key=lambda r: r["voltage"]) if rows else None
+    # Lowest per-12 V-battery voltage, so a 12 V-era minimum doesn't mask a 24 V-era one.
+    low_row = min(rows, key=lambda r: r["voltage"] / scale(r["ts"])) if rows else None
     return {
         "events": events,
         "min_voltage": low_row["voltage"] if low_row else None,
