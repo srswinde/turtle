@@ -141,7 +141,7 @@ class Settings(BaseSettings):
     # events.py / link_check.py and the solar page; the lv_* values below are absolute
     # volts for the CURRENT bank (they were 12.4 / 12.2 / 13.0 at 12 V). Readings older
     # than bank_changeover_ms are judged as a 12 V bank so history doesn't read as a
-    # 7-day low-voltage episode. The shunt was dark ~18:06-19:51 local while rewired.
+    # 7-day low-voltage episode. The shunt last reported 18:06 UTC (11:06 MST), the MPPT first read 24 V at 19:51 UTC (12:51 MST).
     bank_series: int = 2
     bank_changeover_ms: int = 1798138000000   # unix ms, between the last 12 V and first 24 V reading
     lv_warn_volts: float = 24.8          # warning only (status/log), no action
