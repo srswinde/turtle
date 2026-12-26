@@ -37,6 +37,14 @@ body { transition: filter 1.4s ease; }
   opacity: 0; transition: opacity 1.6s ease;
 }
 .slide.on { opacity: 1; }
+/* Uploaded photos are shown whole (contain), not cropped to fill the panel: a sharp
+   full-frame layer over a dimmed, blurred copy of the same photo that fills the bars.
+   Both layers read --img, set by app.js; no Ken Burns zoom (it would crop the edges). */
+.slide.photo { background-image: none !important; isolation: isolate; overflow: hidden; }
+.slide.photo::before, .slide.photo::after { content: ""; position: absolute; inset: 0;
+  background-image: var(--img); background-position: center; }
+.slide.photo::before { background-size: cover; filter: blur(36px) brightness(.5); transform: scale(1.15); }
+.slide.photo::after { background-size: contain; background-repeat: no-repeat; }
 /* Ken Burns pan only on stored detection stills -- the live frame stays put. */
 .slide.kb { animation: kenburns 20s ease-out forwards; }
 @keyframes kenburns {
@@ -59,6 +67,15 @@ body { transition: filter 1.4s ease; }
   animation: livepulse 1.6s ease-in-out infinite;
 }
 @keyframes livepulse { 0%, 100% { opacity: 1; } 50% { opacity: .2; } }
+/* QR for the guest-upload page; the clock sits to its right. Not tappable --
+   it's a target for phone cameras, not for the kiosk's own touch. */
+#upload-qr { position: absolute; left: 48px; bottom: 48px; width: 168px; padding: 10px 10px 8px;
+  background: #fff; border-radius: 14px; text-align: center; pointer-events: none; opacity: .92;
+  box-shadow: 0 4px 24px rgba(0,0,0,.5); }
+#upload-qr[hidden] { display: none; }
+#upload-qr img { display: block; width: 148px; height: 148px; }
+#upload-qr span { display: block; color: #222; font-size: 20px; font-weight: 600; margin-top: 4px; }
+body.has-upload-qr #clock { left: 244px; }
 #clock {
   position: absolute; left: 60px; bottom: 48px;
   text-shadow: 0 2px 24px rgba(0,0,0,.9);
@@ -187,6 +204,27 @@ body { transition: filter 1.4s ease; }
 .swatch { width: 52px; height: 52px; border-radius: 12px; border: 2px solid #333; }
 .swatch:active, .swatch.sel { border-color: #fff; }
 .swatch.sel { box-shadow: 0 0 0 3px rgba(255,255,255,.28); }
+.gear { font-size: 24px; padding: 14px 22px; border-radius: 14px; border: 2px solid #333; background: #1c1c1c; color: #fff; }
+.gear.sel { border-color: #fff; }
+/* WLED page. #view is the one scroller; the header sticks so Back / power /
+   section jumps stay reachable however far down the 187-effect grid you are. */
+#view.wled-open { padding-top: 0; }
+#view.wled-open #view-back { display: none; }
+.wl-head { position: sticky; top: 0; z-index: 3; background: #0a0a0a; padding: 28px 0 18px;
+  display: flex; align-items: center; gap: 24px; border-bottom: 1px solid #262626; }
+.wl-head h2 { font-size: 34px; font-weight: 400; flex: 1; }
+.wl-head nav { display: flex; gap: 12px; }
+.wl-head nav button { font-size: 22px; padding: 12px 20px; border-radius: 12px; border: 2px solid #333; background: #1c1c1c; color: #fff; }
+.wl-sec { padding-top: 28px; }
+.wl-sec h3 { font-size: 24px; font-weight: 400; opacity: .6; text-transform: uppercase; letter-spacing: 2px; margin-bottom: 16px; }
+#wl-color { display: flex; flex-wrap: wrap; gap: 28px 40px; align-items: center; }
+#wl-color .swatch { width: 72px; height: 72px; }
+.wl-slide { flex: 1 1 260px; display: flex; flex-direction: column; gap: 8px; font-size: 22px; opacity: .85; }
+.wl-slide input { width: 100%; height: 44px; touch-action: pan-y; }
+.wl-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.wl-grid button { font-size: 24px; padding: 22px 14px; border-radius: 14px; border: 2px solid #2a2a2a; background: #161616;
+  color: #fff; text-align: left; touch-action: pan-y; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wl-grid button.sel { border-color: #fff; background: #2e7d32; }
 .bri { flex-basis: 100%; }
 .bri input { width: 100%; height: 40px; }
 
@@ -375,16 +413,21 @@ body.halloween #time, body.halloween #date { color: #ffb15c; text-shadow: 0 0 22
 /* --- Christmas montage (body.christmas, from /mirror/api/slideshow) --- */
 /* toned down: only the light string; no slide filter */
 .xmas-tint, .xmas-vignette, .xmas-flake, .xmas-lights, .xmas-caption { position: absolute; pointer-events: none; }
+.xmas-lights { pointer-events: auto; }
 .xmas-tint { inset: 0; mix-blend-mode: multiply; background: linear-gradient(160deg, rgba(210,40,40,.20), rgba(30,140,70,.20)); }
 .xmas-vignette { inset: 0; background: radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,.7) 100%); }
 .xmas-flake { top: -3%; border-radius: 50%; background: #fff; filter: blur(.6px); box-shadow: 0 0 6px rgba(255,255,255,.8);
   animation: xmasfall linear infinite, xmassway ease-in-out infinite alternate; }
 @keyframes xmasfall { from { top: -4%; } to { top: 104%; } }
 @keyframes xmassway { from { margin-left: -24px; } to { margin-left: 24px; } }
-.xmas-lights { top: 0; left: 0; right: 0; height: 70px; display: flex; justify-content: space-around; align-items: flex-start;
+.xmas-lights { pointer-events: auto; touch-action: none; top: 0; left: 0; right: 0; height: 110px; display: flex; justify-content: space-around; align-items: flex-start;
   border-top: 3px solid rgba(20,40,20,.8); }
 .xmas-lights i { display: block; width: 20px; height: 28px; border-radius: 50% 50% 55% 55%; background: var(--bc);
   box-shadow: 0 0 18px 6px var(--bc); animation: xmastwinkle 2.4s ease-in-out infinite; }
+.xmas-lights i.pop { animation: xmaspop .6s ease-out; }
+@keyframes xmaspop { 0% { opacity: 1; transform: scale(1); box-shadow: 0 0 18px 6px var(--bc); }
+  25% { opacity: 1; transform: scale(1.5); box-shadow: 0 0 46px 22px var(--bc); }
+  100% { opacity: 1; transform: scale(1); box-shadow: 0 0 18px 6px var(--bc); } }
 @keyframes xmastwinkle { 0%,100% { opacity: 1; } 45% { opacity: .35; } 60% { opacity: 1; } }
 .xmas-caption { left: 0; right: 0; bottom: 20%; text-align: center; padding: 0 6%; font: italic 700 62px Georgia, serif;
   letter-spacing: 3px; color: #fff; opacity: 0;

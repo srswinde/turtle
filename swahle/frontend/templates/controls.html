@@ -53,6 +53,9 @@
     .color::-webkit-color-swatch-wrapper { padding:2px; }
     .color::-webkit-color-swatch { border:none; border-radius:6px; }
     .empty { color:var(--muted); padding:2rem 0; }
+    .gear { display:inline-flex; align-items:center; justify-content:center; text-decoration:none; border:1px solid var(--border);
+      background:none; color:var(--fg); border-radius:9px; width:34px; height:34px; font-size:1rem; flex:none; }
+    .gear.disabled { opacity:.4; pointer-events:none; }
   </style>
 </head>
 <body>
@@ -111,6 +114,7 @@
          <div class="meta"><div class="name">${label}</div>
            <div class="status"><span class="dot ${st.cls}"></span><span class="stxt">${st.text}</span></div></div>
          ${isWled ? `<input type="color" class="color" value="${(d.state||{}).color || '#ffffff'}" ${reachable?'':'disabled'}>` : ''}
+         ${isWled ? `<a class="gear${reachable?'':' disabled'}" href="/app/controls/${d.id}" title="All controls">⚙</a>` : ''}
          <label class="switch"><input type="checkbox" ${on?'checked':''} ${reachable?'':'disabled'}><span class="slider"></span></label>`;
 
       const sw = card.querySelector('input[type=checkbox]');
@@ -137,6 +141,8 @@
       const st = statusText(d);
       card.querySelector('.dot').className = 'dot ' + st.cls;
       card.querySelector('.stxt').textContent = st.text;
+      const gear = card.querySelector('.gear');
+      if (gear) gear.classList.toggle('disabled', state.reachable === false);
       const sw = card.querySelector('input[type=checkbox]');
       sw.checked = state.on === true; sw.disabled = state.reachable === false;
       const color = card.querySelector('input[type=color]');

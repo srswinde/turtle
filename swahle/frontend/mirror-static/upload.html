@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex">
+  <title>Add photos</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #0b0b0b; color: #f2f2f2; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+    main { width: 100%; max-width: 420px; text-align: center; }
+    h1 { font-size: 1.6rem; margin: 0 0 .4rem; }
+    p { color: #a0a0a0; margin: 0 0 1.2rem; line-height: 1.4; }
+    input[type=text] { width: 100%; padding: .9rem 1rem; border-radius: 14px; border: 1px solid #333; background: #161616;
+      color: #fff; font-size: 1.05rem; margin-bottom: .9rem; }
+    label.pick { display: block; padding: 1.1rem; border-radius: 16px; background: #2e7d32; color: #fff; font-weight: 700;
+      font-size: 1.15rem; cursor: pointer; }
+    label.pick.off { background: #333; color: #888; pointer-events: none; }
+    #file { display: none; }
+    #ts { margin: 0 0 .9rem; display: flex; justify-content: center; }
+    ul { list-style: none; padding: 0; margin: 1.2rem 0 0; text-align: left; font-size: .95rem; }
+    li { padding: .25rem 0; color: #a0a0a0; } li.ok { color: #6fd37a; } li.bad { color: #ff8a80; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>&#128034; Add photos</h1>
+    <p>Pick photos from your phone and they'll show up on the smart mirror's slideshow.</p>
+    <input type="text" id="name" placeholder="Your name" maxlength="40" autocomplete="given-name">
+    <div id="ts"></div>
+    <label class="pick off" id="pick">Choose photos<input type="file" id="file" accept="image/*,.heic,.heif" multiple></label>
+    <ul id="log"></ul>
+  </main>
+  <script>
+    const UPLOAD = "__UPLOAD__", VERIFY = "__VERIFY__", TS_KEY = "__TS_KEY__";
+    const $ = (s) => document.querySelector(s);
+    const log = (t, c) => { const li = document.createElement('li'); li.textContent = t; li.className = c || ''; $('#log').prepend(li); return li; };
+
+    let human = !VERIFY;                       // no Turnstile configured -> nothing to pass
+    try { $('#name').value = localStorage.getItem('guestName') || ''; } catch (e) {}
+    const refresh = () => $('#pick').classList.toggle('off', !(human && $('#name').value.trim()));
+    $('#name').addEventListener('input', refresh);
+
+    if (VERIFY) {                              // Cloudflare Turnstile: one check per session, then uploads are open
+      const s = document.createElement('script');
+      s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js'; s.async = true;
+      s.onload = () => turnstile.render('#ts', { sitekey: TS_KEY, theme: 'dark', callback: async (token) => {
+        const r = await fetch(VERIFY, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) });
+        if (r.ok) { human = true; refresh(); } else log('Verification failed, reload the page and try again.', 'bad');
+      }});
+      document.head.appendChild(s);
+    }
+    refresh();
+
+    // Shrink in the browser before sending: cloud-library originals (iCloud / Google Photos)
+    // are often 5-15 MB each, which is slow on cellular and near the server's size limit. Falls
+    // back to the untouched file if the browser can't decode it (the server handles HEIC itself).
+    async function shrink(file, maxEdge = 2560) {
+      try {
+        const bmp = await createImageBitmap(file);          // applies the EXIF rotation
+        const k = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
+        if (k === 1 && file.size < 3e6) { bmp.close(); return file; }
+        const c = document.createElement('canvas');
+        c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+        c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
+        const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.86));
+        return blob && blob.size < file.size ? new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }) : file;
+      } catch (e) { return file; }
+    }
+
+    $('#file').onchange = async (e) => {
+      const name = $('#name').value.trim();
+      try { localStorage.setItem('guestName', name); } catch (err) {}
+      const files = [...e.target.files]; e.target.value = '';
+      for (const f of files) {
+        const li = log('Uploading ' + f.name + '…');
+        const fd = new FormData(); fd.append('files', await shrink(f)); fd.append('name', name);
+        try {
+          const r = await fetch(UPLOAD, { method: 'POST', body: fd });
+          const res = ((await r.json().catch(() => ({}))).results || [])[0];
+          if (r.ok && res && res.ok) { li.textContent = '✓ ' + f.name + ' — thanks!'; li.className = 'ok'; }
+          else { li.textContent = '✗ ' + f.name + ': ' + ((res && res.error) || (r.status === 403 ? 'this link has expired, scan the code on the mirror again' : 'upload failed')); li.className = 'bad'; }
+        } catch (err) { li.textContent = '✗ ' + f.name + ': network error'; li.className = 'bad'; }
+      }
+    };
+  </script>
+</body>
+</html>

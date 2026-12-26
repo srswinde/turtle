@@ -6,7 +6,7 @@ from fastapi import APIRouter
 from shared.module import BaseModule, NavItem
 
 from .pump_alert import pump_alert
-from .router import hooks_router, router
+from .router import guest_router, hooks_router, router
 from .services import hole_manager, registry, shed_manager
 
 
@@ -14,7 +14,7 @@ class DashboardModule(BaseModule):
     name = "dashboard"
 
     def get_routers(self) -> list[APIRouter]:
-        return [router, hooks_router]
+        return [router, hooks_router, guest_router]
 
     def nav(self) -> list[NavItem]:
         return [

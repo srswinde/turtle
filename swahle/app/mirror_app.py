@@ -28,6 +28,7 @@ def create_mirror_app() -> FastAPI:
     from modules.mirror.hub import hub
     from modules.mirror.models import ensure_tables
     from modules.mirror.router import enroll_router, router
+    from modules.mirror.upload import router as upload_router
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -69,6 +70,7 @@ def create_mirror_app() -> FastAPI:
         return JSONResponse({"status": "ok"})
 
     app.include_router(enroll_router)
+    app.include_router(upload_router)   # public on the LAN, like /healthz -- guests scan the QR
     app.include_router(router)
 
     if settings.mirror_static_dir.exists():

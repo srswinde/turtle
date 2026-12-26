@@ -14,9 +14,16 @@ websockets>=12
 amcrest>=1.9
 pillow>=10
 requests>=2.31
+# mike_brown Ask-Data: Claude + in-process MCP server over a DuckDB file
+anthropic[mcp]>=1.0
+mcp>=1.9,<2
+duckdb>=1.0
 # Ingest worker + ml service only (modules.cameras.worker, modules.detect.owlv2);
 # heavy — install separately:
 #   torch>=2.2
 #   torchvision>=0.17
 #   transformers>=4.50   # OWLv2 open-vocab detection (modules.detect.owlv2)
 #   -e ../cassini_detect
+python-multipart
+segno   # QR code for the mirror guest-upload page
+pillow-heif   # decode iPhone HEIC uploads for the mirror photo pages

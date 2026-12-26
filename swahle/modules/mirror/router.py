@@ -27,6 +27,7 @@ from shared.staticfiles import serve_file
 from .auth import require_mirror, set_cookie, token_ok
 from .cassini import day_view
 from .hub import hub
+from .photos import photo_slides, photos_dir, safe_serve_path
 from .slides import current_pool
 from .state import state
 
@@ -165,11 +166,14 @@ async def slideshow():
     # the montages cut every 5-6s, so give them the whole vetted pool, not just the top slice
     slides = await run_in_threadpool(
         current_pool, settings.mirror_slide_pool_size * 3 if theme == "halloween" else None)
+    slides += await run_in_threadpool(photo_slides)
     return JSONResponse({
         "theme": theme,
         "slides": slides,
         "live_every": settings.mirror_slide_live_every,
         "live_url": "/mirror/img/live/hole",
+        "upload_qr": settings.mirror_upload_qr,
+        "photo_share": settings.mirror_photo_fraction,
     })
 
 
@@ -230,6 +234,68 @@ async def _lightning_flicker() -> None:
         await asyncio.gather(*back, return_exceptions=True)
 
 
+# --- Christmas lights: swipe along the on-screen bulbs, bookcase blinks along ---
+
+_blink_lock = asyncio.Lock()
+_blink_saved: dict | None = None        # bookcase state to put back once the swipe ends
+_blink_restore: asyncio.Task | None = None
+
+
+async def _blink_restore_later(host: str) -> None:
+    global _blink_saved
+    await asyncio.sleep(1.0)
+    import httpx
+    saved, _blink_saved = _blink_saved, None
+    if saved is None:
+        return
+    try:
+        async with httpx.AsyncClient() as c:
+            await _wled_post(c, host, {**saved, "tt": 5})
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bookcase restore after blink failed: %s", exc)
+
+
+@router.post("/mirror/api/lights/blink")
+async def lights_blink(request: Request):
+    """One bulb was touched: flash the bookcase strip that bulb's color, then
+    fade it down. The strip's own state is captured on the first touch of a
+    swipe and put back ~1s after the last one. Requests that arrive while a
+    blink is still being sent are dropped -- a fast swipe sends many."""
+    global _blink_saved, _blink_restore
+    import httpx
+
+    body = await request.json()
+    color = str(body.get("color", ""))
+    try:
+        rgb = [int(color[i:i + 2], 16) for i in (1, 3, 5)] if len(color) == 7 and color[0] == "#" else None
+    except ValueError:
+        rgb = None
+    host = settings.wled_devices.get("bookcase")
+    if rgb is None or not host:
+        return JSONResponse({"error": "need a #RRGGBB color and a bookcase strip"}, status_code=400)
+    if _lightning_lock.locked() or _blink_lock.locked():
+        return JSONResponse({"ok": False, "skipped": True})
+    async with _blink_lock:
+        try:
+            async with httpx.AsyncClient() as c:
+                if _blink_saved is None:
+                    st = (await c.get(f"http://{host}/json/state", timeout=2.0)).json()
+                    seg = (st.get("seg") or [{}])[0]
+                    _blink_saved = {"on": st.get("on"), "bri": st.get("bri"),
+                                    "seg": [{"id": 0, "col": seg.get("col"), "fx": seg.get("fx", 0),
+                                             "pal": seg.get("pal", 0), "sx": seg.get("sx"), "ix": seg.get("ix")}]}
+                await _wled_post(c, host, {"on": True, "tt": 0, "bri": 255,
+                                           "seg": [{"id": 0, "fx": 0, "pal": 0, "col": [rgb]}]})
+                await _wled_post(c, host, {"tt": 3, "bri": 40})
+        except Exception as exc:  # noqa: BLE001 - unreachable strip: the on-screen blink still works
+            log.warning("bookcase blink failed: %s", exc)
+            return JSONResponse({"ok": False}, status_code=503)
+    if _blink_restore and not _blink_restore.done():
+        _blink_restore.cancel()
+    _blink_restore = asyncio.create_task(_blink_restore_later(host))
+    return JSONResponse({"ok": True})
+
+
 @router.post("/mirror/api/halloween/lightning")
 async def halloween_lightning():
     """Fired by the page when its lightning flash plays. Rate-limited and a
@@ -249,16 +315,40 @@ async def halloween_lightning():
     return JSONResponse({"ok": True})
 
 
+def _live_jpeg(name: str) -> bytes:
+    """Camera frame sized for the panel. The raw frame is ~580KB, which takes
+    seconds over the Pi's Wi-Fi and competes with touch requests; the 1080p
+    panel can't show more than 1600px wide anyway."""
+    import io
+
+    from PIL import Image
+
+    raw = _camera(name).snapshot_bytes()
+    img = Image.open(io.BytesIO(raw))
+    if img.width <= 1600:
+        return raw
+    img = img.convert("RGB").resize((1600, round(img.height * 1600 / img.width)), Image.LANCZOS)
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=72, optimize=True)
+    return out.getvalue()
+
+
 @router.get("/mirror/img/live/{name}", include_in_schema=False)
 async def live_image(name: str):
     if name not in settings.cameras:
         return JSONResponse({"error": "unknown camera"}, status_code=404)
     try:
-        data = await asyncio.to_thread(_camera(name).snapshot_bytes)
+        data = await asyncio.to_thread(_live_jpeg, name)
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"error": f"camera unavailable: {exc}"}, status_code=503)
     return Response(content=data, media_type="image/jpeg",
                     headers={"Cache-Control": "no-store"})
+
+
+@router.get("/mirror/img/photos/{path:path}", include_in_schema=False)
+async def photo_image(path: str):
+    safe = safe_serve_path(path)
+    return serve_file(photos_dir(), safe) if safe else JSONResponse({"detail": "not found"}, status_code=404)
 
 
 @router.get("/mirror/img/hole/{path:path}", include_in_schema=False)
@@ -288,6 +378,17 @@ async def controls():
     # cap per-device wait so one dead light (e.g. the bookcase WLED) doesn't
     # stall the whole page for its full HTTP timeout.
     return JSONResponse({"devices": await device_snapshots(timeout=1.2)})
+
+
+@router.get("/mirror/api/controls/{device_id}/options")
+async def controls_options(device_id: str):
+    from modules.dashboard.controls import device_options
+    try:
+        return JSONResponse(await device_options(device_id))
+    except KeyError:
+        return JSONResponse({"error": f"unknown device: {device_id}"}, status_code=404)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"error": f"{device_id} unavailable: {exc}"}, status_code=503)
 
 
 @router.post("/mirror/api/controls/{device_id}/toggle")

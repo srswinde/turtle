@@ -7,19 +7,25 @@ camera data, Cassini decisions).
 from __future__ import annotations
 
 import logging
+import time
+from collections import defaultdict, deque
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.concurrency import run_in_threadpool
 
 from app.deps import require_user
 from app.settings import settings
 from app.templating import templates
+from modules.mirror import photos as mirror_photos
+from modules.mirror import upload_token
+from modules.mirror.upload import render_page
 from shared.models import HAS_TURTLE
 from shared.staticfiles import serve_file
 
 from .controls import device_snapshots, maybe_pump_alert as _maybe_pump_alert
-from .controls import set_device, toggle_device
+from .controls import device_options, set_device, toggle_device
 from .pump_alert import pump_alert
 from .services import hole_manager, registry, shed_manager
 
@@ -47,6 +53,64 @@ async def dashboard_page(request: Request):
 @router.get("/controls", response_class=HTMLResponse)
 async def controls_page(request: Request):
     return templates.TemplateResponse(request, "controls.html")
+
+
+# --- Mirror slideshow photos (uploaded here, shown on the smart mirror) ----
+
+@router.get("/photos", response_class=HTMLResponse)
+async def photos_page(request: Request):
+    return templates.TemplateResponse(request, "photos.html")
+
+
+@router.get("/api/photos")
+async def photos_list():
+    return JSONResponse(mirror_photos.list_photos())
+
+
+@router.post("/api/photos")
+async def photos_upload(files: list[UploadFile] = File(...)):
+    results = []
+    for f in files:
+        try:
+            data = await f.read(mirror_photos.MAX_UPLOAD_BYTES + 1)
+            name = await run_in_threadpool(lambda: mirror_photos.save_upload(data, uploader="owner"))
+            results.append({"file": f.filename, "ok": True, "name": name})
+        except ValueError as exc:
+            results.append({"file": f.filename, "ok": False, "error": str(exc)})
+        except OSError as exc:
+            log.error("photo upload %s failed: %s", f.filename, exc)
+            results.append({"file": f.filename, "ok": False, "error": "could not save"})
+    return JSONResponse({"results": results})
+
+
+@router.delete("/api/photos")
+async def photos_delete_device(device: str):
+    """Remove everything one phone uploaded."""
+    return JSONResponse({"removed": mirror_photos.delete_device(device)})
+
+
+@router.delete("/api/photos/{name}")
+async def photos_delete(name: str):
+    if not mirror_photos.delete_photo(name):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return JSONResponse({"ok": True})
+
+
+@router.get("/photos/img/{path:path}", include_in_schema=False)
+async def photos_img(path: str):
+    safe = mirror_photos.safe_serve_path(path)
+    return serve_file(mirror_photos.photos_dir(), safe) if safe else JSONResponse({"error": "not found"}, status_code=404)
+
+
+@router.get("/controls/{device_id}", response_class=HTMLResponse)
+async def wled_page(request: Request, device_id: str):
+    try:
+        dev = registry.get(device_id)
+    except KeyError:
+        return HTMLResponse("Unknown device", status_code=404)
+    if dev.kind != "wled":
+        return HTMLResponse("No extended controls for this device", status_code=404)
+    return templates.TemplateResponse(request, "wled.html")
 
 
 # --- Cassini (hole-cam recent detection) -----------------------------------
@@ -279,6 +343,17 @@ async def device_set(device_id: str, request: Request):
         return JSONResponse({"error": f"{device_id} unavailable"}, status_code=503)
 
 
+@router.get("/api/devices/{device_id}/options")
+async def device_opts(device_id: str):
+    try:
+        return JSONResponse(await device_options(device_id))
+    except KeyError:
+        return JSONResponse({"error": f"Unknown device: {device_id}"}, status_code=404)
+    except Exception as exc:  # noqa: BLE001
+        log.error("device %s options failed: %s", device_id, exc)
+        return JSONResponse({"error": f"{device_id} unavailable"}, status_code=503)
+
+
 @router.post("/api/devices/{device_id}/toggle")
 async def device_toggle(device_id: str):
     try:
@@ -404,3 +479,127 @@ async def shed_cam_image(path: str):
 @router.get("/dashboard-static/{path:path}")
 async def dashboard_static(path: str):
     return serve_file(settings.dashboard_assets_dir, path)
+
+
+# --- Guest photo upload (PUBLIC -- reached via the QR on the mirror) --------
+#
+# Not behind Cloudflare Access: the gate is a short-lived signed token in the
+# QR (see modules/mirror/upload_token.py), then a session cookie, plus optional
+# Turnstile. Guests can add photos but never list or delete them.
+
+guest_router = APIRouter(tags=["guest-upload"])
+_g_short: dict[str, deque] = defaultdict(deque)   # per-IP, 10 min
+_g_day: dict[str, deque] = defaultdict(deque)     # per-IP, 24 h
+_EXPIRED = ("<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"
+            "<body style='font-family:system-ui;background:#0b0b0b;color:#eee;display:flex;min-height:100vh;"
+            "align-items:center;justify-content:center;text-align:center;padding:24px'>"
+            "<div><h2>This link has expired</h2><p style='color:#aaa'>Scan the QR code on the smart mirror again "
+            "to add photos.</p></div>")
+
+
+def _client_ip(request: Request) -> str:
+    return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "?")
+
+
+def _guest_limited(ip: str) -> bool:
+    now = time.monotonic()
+    for q, window, cap in ((_g_short[ip], 600, 40), (_g_day[ip], 86400, 200)):
+        while q and now - q[0] > window:
+            q.popleft()
+        if len(q) >= cap:
+            return True
+    _g_short[ip].append(now)
+    _g_day[ip].append(now)
+    return False
+
+
+def _turnstile_on() -> bool:
+    return bool(settings.turnstile_site_key and settings.turnstile_secret)
+
+
+def _set_cookie(resp: Response, key: str, value: str, max_age: int) -> None:
+    resp.set_cookie(key, value, max_age=max_age, httponly=True, samesite="lax", secure=True)
+
+
+def _ensure_device(request: Request, resp: Response) -> None:
+    if upload_token.device_id(request.cookies.get("up_dev")) is None:
+        _set_cookie(resp, "up_dev", upload_token.new_device(), upload_token.DEVICE_TTL)
+
+
+@guest_router.get("/add-photos", include_in_schema=False)
+async def guest_page(request: Request, t: str = ""):
+    if not upload_token.configured():
+        return HTMLResponse("Photo upload isn't set up yet.", status_code=503)
+    if t and upload_token.token_ok(t):               # fresh scan: start a session, drop the token from the URL
+        _, verified = upload_token.session_state(request.cookies.get("up_session"))
+        resp = RedirectResponse("/add-photos", status_code=303)
+        _set_cookie(resp, "up_session", upload_token.make_session(verified), upload_token.SESSION_TTL)
+        _ensure_device(request, resp)
+        return resp
+    valid, _ = upload_token.session_state(request.cookies.get("up_session"))
+    if not valid:
+        return HTMLResponse(_EXPIRED, status_code=403, headers={"Cache-Control": "no-store"})
+    ts = _turnstile_on()
+    resp = HTMLResponse(render_page("/add-photos/upload", "/add-photos/verify" if ts else "",
+                                    settings.turnstile_site_key if ts else ""),
+                        headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
+    _ensure_device(request, resp)
+    return resp
+
+
+@guest_router.post("/add-photos/verify", include_in_schema=False)
+async def guest_verify(request: Request):
+    """Turnstile check, once per session; upgrades the session cookie."""
+    import httpx
+
+    valid, _ = upload_token.session_state(request.cookies.get("up_session"))
+    if not valid or not _turnstile_on():
+        return JSONResponse({"ok": False}, status_code=403)
+    body = await request.json()
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as c:
+            r = await c.post("https://challenges.cloudflare.com/turnstile/v0/siteverify",
+                             data={"secret": settings.turnstile_secret, "response": str(body.get("token", "")),
+                                   "remoteip": _client_ip(request)})
+        ok = bool(r.json().get("success"))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("turnstile verify failed: %s", exc)
+        ok = False
+    if not ok:
+        return JSONResponse({"ok": False}, status_code=403)
+    resp = JSONResponse({"ok": True})
+    _set_cookie(resp, "up_session", upload_token.make_session(True), upload_token.SESSION_TTL)
+    return resp
+
+
+@guest_router.post("/add-photos/upload", include_in_schema=False)
+async def guest_upload(request: Request, files: list[UploadFile] = File(...), name: str = Form("")):
+    valid, verified = upload_token.session_state(request.cookies.get("up_session"))
+    if not valid or (_turnstile_on() and not verified):
+        return JSONResponse({"results": [{"ok": False, "error": "this link has expired, scan the code on the mirror again"}]},
+                            status_code=403)
+    who = upload_token.clean_name(name)
+    if not who:
+        return JSONResponse({"results": [{"ok": False, "error": "please enter your name first"}]}, status_code=400)
+    if _guest_limited(_client_ip(request)):
+        return JSONResponse({"results": [{"ok": False, "error": "too many uploads, try again later"}]}, status_code=429)
+    device = upload_token.device_id(request.cookies.get("up_dev"))
+    results = []
+    left = await run_in_threadpool(mirror_photos.quota_left, device, settings.mirror_photos_max,
+                                   settings.mirror_photos_per_device)
+    for f in files[:10]:
+        if left <= 0:
+            results.append({"file": f.filename, "ok": False,
+                            "error": "you've sent the most photos one phone can add -- ask Scott if you need more"})
+            continue
+        left -= 1
+        try:
+            data = await f.read(mirror_photos.MAX_UPLOAD_BYTES + 1)
+            saved = await run_in_threadpool(lambda: mirror_photos.save_upload(data, uploader=who, device=device))
+            results.append({"file": f.filename, "ok": True, "name": saved})
+        except ValueError as exc:
+            results.append({"file": f.filename, "ok": False, "error": str(exc)})
+        except OSError as exc:
+            log.error("guest upload %s failed: %s", f.filename, exc)
+            results.append({"file": f.filename, "ok": False, "error": "could not save"})
+    return JSONResponse({"results": results})

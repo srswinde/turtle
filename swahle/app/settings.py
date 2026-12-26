@@ -329,7 +329,17 @@ class Settings(BaseSettings):
     mirror_slide_person_threshold: float = 0.2   # OWLv2 "person" score that rejects a slide
     mirror_slide_rebuild_seconds: int = 10800    # pool re-vet cadence (3h)
     mirror_theme: str = "auto"            # "auto" (Halloween on Oct 31, Christmas lights Dec 1-26) | "halloween" | "christmas" (forced) | "off"
-    mirror_slide_live_every: int = 4       # every Nth slide is a fresh live hole-cam frame
+    mirror_photos_dir: Path = Path("/mnt/nfs/mirror-photos")   # uploads from /app/photos
+    mirror_upload_qr: bool = True          # show the "add photos" QR on the ambient screen
+    mirror_upload_url: str = ""            # blank = http://<mirror_bind_host>:<mirror_port>/mirror/upload
+    mirror_public_upload_base: str = "https://new.swahle.org"   # public host the QR points at; "" = LAN page only
+    mirror_upload_secret_path: Path = Path("/mnt/nfs/mirror-upload.secret")   # shared by mirror + web
+    turnstile_site_key: str = ""           # Cloudflare Turnstile on the public upload page; both blank = off
+    turnstile_secret: str = ""
+    mirror_photos_max: int = 20000         # runaway-disk backstop only
+    mirror_photos_per_device: int = 300    # how many photos one phone may add
+    mirror_photo_fraction: float = 0.96    # share of the slide pool that is uploaded photos (0 = off); the rest are Cassini camera frames
+    mirror_slide_live_every: int = 50      # every Nth slide is a fresh live hole-cam frame
     mirror_reopen_ttl: int = 120          # takeover length when a tray icon is tapped open
     mirror_tick_seconds: int = 10         # state reconcile / expiry cadence
     # Live hole-cam presence -> mirror takeover (runs in swahle-web alongside the

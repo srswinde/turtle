@@ -145,6 +145,9 @@
   }
 
   /* ---------- slideshow ---------- */
+  let qrTimer = null;
+  let photoUrls = [], camUrls = [], photoShare = 0.5, pi = 0, ci = 0;
+  let seenPhotos = null, freshPhotos = [];   // uploaded-photo urls: all seen so far / queued to show next
   let slides = [], si = 0, showA = true, slideCount = 0;
   let liveRefreshTimer = null;   // refreshes the live frame in place while it's up
   const LIVE_EVERY = { v: 4 };
@@ -267,6 +270,37 @@
       b.style.marginTop = (i % 2 ? 10 : 0) + "px";
       lights.appendChild(b);
     }
+    enableLightSwipe(lights);
+  }
+  /* Run a finger along the bulbs: each one you pass pops on screen, and the
+     bookcase strip blinks that bulb's color. Bulbs between two pointer samples
+     all fire, so a fast swipe doesn't skip any. */
+  function enableLightSwipe(lights) {
+    let lastX = null, lastPost = 0;
+    const bulbs = [...lights.children];
+    const pop = (b) => {
+      b.classList.remove("pop"); void b.offsetWidth; b.classList.add("pop");
+      setTimeout(() => b.classList.remove("pop"), 600);
+    };
+    const sweep = (x) => {
+      const lo = Math.min(lastX ?? x, x), hi = Math.max(lastX ?? x, x);
+      let last = null;
+      bulbs.forEach(b => {
+        const r = b.getBoundingClientRect(), cx = r.left + r.width / 2;
+        if (cx >= lo - r.width / 2 && cx <= hi + r.width / 2 && !b.classList.contains("pop")) { pop(b); last = b; }
+      });
+      lastX = x;
+      const now = Date.now();
+      if (last && now - lastPost > 150) {
+        lastPost = now;
+        fetch("/mirror/api/lights/blink", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ color: last.style.getPropertyValue("--bc") }) }).catch(() => {});
+      }
+    };
+    lights.addEventListener("pointerdown", e => { lights.setPointerCapture(e.pointerId); lastX = null; sweep(e.clientX); });
+    lights.addEventListener("pointermove", e => { if (e.buttons || e.pressure) sweep(e.clientX); });
+    const end = () => { lastX = null; };
+    lights.addEventListener("pointerup", end); lights.addEventListener("pointercancel", end);
   }
   function stopChristmas() {
     clearInterval(xmasTimer);
@@ -352,11 +386,26 @@
       const d = await (await fetch("/mirror/api/slideshow")).json();
       setTheme(new URLSearchParams(location.search).get("theme") ?? d.theme ?? "");
       slides = (d.slides || []).map(s => s.url).filter(Boolean);
+      // A photo that wasn't in the previous list was just uploaded: show it next
+      // instead of waiting for the shuffle to reach it.
+      const photos = new Set(slides.filter(u => u.includes("/mirror/img/photos/")));
+      // (at most a few per refresh, so importing a whole album doesn't lock the screen to it)
+      if (seenPhotos) freshPhotos.push(...[...photos].filter(u => !seenPhotos.has(u)).slice(0, 5));
+      seenPhotos = photos;
+      photoShare = d.photo_share ?? 0.5;
       LIVE_EVERY.v = d.live_every || 4;
-      liveUrl = d.live_url || liveUrl;
-      for (let i = slides.length - 1; i > 0; i--) { // shuffle
-        const j = (Math.random() * (i + 1)) | 0; [slides[i], slides[j]] = [slides[j], slides[i]];
+      $("#upload-qr").hidden = !d.upload_qr;
+      if (d.upload_qr && !qrTimer) {   // the QR's signed token rotates; re-fetch it well inside its lifetime
+        const reload = () => { $("#upload-qr img").src = "/mirror/qr.svg?t=" + Date.now(); };
+        reload(); qrTimer = setInterval(reload, 4 * 60 * 1000);
       }
+      document.body.classList.toggle("has-upload-qr", !!d.upload_qr);
+      liveUrl = d.live_url || liveUrl;
+      const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) {
+        const j = (Math.random() * (i + 1)) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
+      shuffle(slides);
+      photoUrls = shuffle([...photos]);                          // uploaded photos / Cassini camera frames, cycled separately
+      camUrls = shuffle(slides.filter(u => !photos.has(u)));
     } catch { /* keep whatever we had */ }
   }
   function nextSlide() {
@@ -368,6 +417,12 @@
     let url;
     if (isLive) {
       url = liveUrl + "?t=" + Date.now();
+    } else if (freshPhotos.length) {
+      url = freshPhotos.shift();
+    } else if (theme !== "halloween" && photoUrls.length) {
+      // weighted mix: photoShare of slides are uploaded photos, the rest Cassini camera frames
+      if (!camUrls.length || Math.random() < photoShare) url = photoUrls[pi++ % photoUrls.length];
+      else url = camUrls[ci++ % camUrls.length];
     } else if (slides.length) {
       url = slides[si % slides.length]; si++;
     } else { return; }
@@ -375,9 +430,12 @@
     const outgoing = document.querySelector(showA ? ".slide[data-a]" : ".slide[data-b]");
     const pre = new Image();
     pre.onload = () => {
+      const isPhoto = url.includes("/mirror/img/photos/");
       incoming.style.backgroundImage = `url("${url}")`;
+      incoming.style.setProperty("--img", `url("${url}")`);
+      incoming.classList.toggle("photo", isPhoto);   // uploaded photos: shown whole, not cropped
       incoming.classList.add("on");
-      incoming.classList.toggle("kb", !isLive);   // no Ken Burns pan on the live frame
+      incoming.classList.toggle("kb", !isLive && !isPhoto);   // no Ken Burns pan on the live frame or on photos
       outgoing.classList.remove("on", "kb");
       showA = !showA;
       spookyCaption();
@@ -431,6 +489,8 @@
 
   async function openView(name) {
     document.querySelectorAll(".subview").forEach(s => s.hidden = true);
+    $("#view").classList.remove("wled-open");
+    wledPage.id = null;
     show("view");
     bumpViewIdle();
     if (name === "cameras") return renderCameras();
@@ -485,6 +545,7 @@
 
   function applyDeviceState(id, st) {
     if (!st) return;
+    if (wledPage.id === id) paintWled(st);
     const row = $(`#v-controls .ctl[data-id="${id}"]`);
     if (row) patchRow(row, st);
     const d = controlsCache && controlsCache.find(x => x.id === id);
@@ -532,9 +593,123 @@
         try { applyDeviceState(d.id, await (await setJSON(d.id, { brightness: +e.target.value })).json()); } catch {}
       };
       row.appendChild(bri);
+
+      const gear = document.createElement("button");
+      gear.className = "gear"; gear.textContent = "⚙ All controls";
+      gear.onclick = () => openWled(d.id);
+      row.insertBefore(gear, tog);
     }
     patchRow(row, d.state || {});
     return row;
+  }
+
+  /* ---------- WLED page: every control for one strip ---------- */
+  const wledPage = { id: null, opts: null, timer: null };
+  const WLED_BLANK = n => !n || n === "RSVD" || n === "-";
+
+  function wledBtn(label, i, kind) {
+    const b = document.createElement("button");
+    b.textContent = label; b.dataset.i = i; b.dataset.kind = kind;
+    return b;
+  }
+
+  async function openWled(id) {
+    wledPage.id = id; wledPage.opts = null;
+    clearInterval(controlsTimer);
+    document.querySelectorAll(".subview").forEach(s => s.hidden = true);
+    const box = $("#v-wled"); box.hidden = false;
+    $("#view").classList.add("wled-open");
+    $("#view").scrollTop = 0;
+    box.innerHTML = `
+      <header class="wl-head">
+        <button class="ghost wl-back">‹ Controls</button>
+        <h2>${DEV_LABEL[id] || id}</h2>
+        <nav><button data-go="wl-color">Color</button><button data-go="wl-fx">Effects</button><button data-go="wl-pal">Palettes</button></nav>
+        <button class="toggle"></button>
+      </header>
+      <section id="wl-color" class="wl-sec">
+        <div class="swatches"></div>
+        <label class="wl-slide">Brightness<input type="range" data-k="brightness" min="0" max="255"></label>
+        <label class="wl-slide">Speed<input type="range" data-k="speed" min="0" max="255"></label>
+        <label class="wl-slide">Intensity<input type="range" data-k="intensity" min="0" max="255"></label>
+      </section>
+      <section id="wl-fx" class="wl-sec"><h3>Effects</h3><div class="wl-grid" data-kind="fx"></div></section>
+      <section id="wl-pal" class="wl-sec"><h3>Palettes</h3><div class="wl-grid" data-kind="pal"></div></section>`;
+
+    box.querySelector(".wl-back").onclick = closeWled;
+    box.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+      const t = $("#" + b.dataset.go);
+      // header is sticky: leave room for it so the section title isn't hidden
+      $("#view").scrollTo({ top: t.offsetTop - box.querySelector(".wl-head").offsetHeight - 8, behavior: "smooth" });
+    });
+    const send = async body => {
+      try { applyDeviceState(id, await (await setJSON(id, body)).json()); } catch {}
+    };
+    box.querySelector(".toggle").onclick = async () => {
+      try { applyDeviceState(id, await (await api(`/mirror/api/controls/${id}/toggle`)).json()); } catch {}
+    };
+    const sw = box.querySelector(".swatches");
+    SWATCHES.forEach(c => {
+      const b = document.createElement("button");
+      b.className = "swatch"; b.style.background = c; b.dataset.color = c;
+      b.onclick = () => send({ color: c });
+      sw.appendChild(b);
+    });
+    box.querySelectorAll("input[type=range]").forEach(i =>
+      i.onchange = () => send({ [i.dataset.k]: +i.value }));
+    box.querySelectorAll(".wl-grid").forEach(g => g.onclick = e => {
+      const b = e.target.closest("button"); if (b) send({ [b.dataset.kind]: +b.dataset.i });
+    });
+
+    // current state first (instant, from cache), then the effect/palette names
+    const cached = controlsCache && controlsCache.find(x => x.id === id);
+    if (cached) paintWled(cached.state || {});
+    try { paintWled(await (await fetch(`/mirror/api/controls/${id}/set`, { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: "{}" })).json()); } catch {}
+    try {
+      const o = await (await fetch(`/mirror/api/controls/${id}/options`)).json();
+      if (wledPage.id !== id) return;
+      wledPage.opts = o;
+      const fill = (kind, names) => {
+        const g = box.querySelector(`.wl-grid[data-kind="${kind}"]`);
+        names.forEach((n, i) => { if (!WLED_BLANK(n)) g.appendChild(wledBtn(n, i, kind)); });
+      };
+      fill("fx", o.effects || []); fill("pal", o.palettes || []);
+      const st = (controlsCache && controlsCache.find(x => x.id === id) || {}).state;
+      if (st) paintWled(st);
+    } catch {}
+    wledPage.timer = setInterval(async () => {
+      if (current !== "view" || $("#v-wled").hidden) { clearInterval(wledPage.timer); return; }
+      try {
+        const d = ((await (await fetch("/mirror/api/controls")).json()).devices || []).find(x => x.id === id);
+        if (d) applyDeviceState(id, d.state);
+      } catch {}
+    }, 10000);
+  }
+
+  function paintWled(st) {
+    const box = $("#v-wled");
+    if (box.hidden) return;
+    if ("on" in st) box.querySelector(".toggle").classList.toggle("on", !!st.on);
+    box.querySelectorAll("input[type=range]").forEach(i => {
+      const v = st[i.dataset.k];
+      if (v != null && document.activeElement !== i) i.value = v;
+    });
+    if (st.color) box.querySelectorAll(".swatch").forEach(x =>
+      x.classList.toggle("sel", x.dataset.color.toLowerCase() === String(st.color).toLowerCase()));
+    ["fx", "pal"].forEach(k => {
+      if (!(k in st)) return;
+      box.querySelectorAll(`.wl-grid[data-kind="${k}"] button`).forEach(b =>
+        b.classList.toggle("sel", +b.dataset.i === st[k]));
+    });
+  }
+
+  function closeWled() {
+    clearInterval(wledPage.timer);
+    wledPage.id = null;
+    $("#view").classList.remove("wled-open");
+    $("#view").scrollTop = 0;
+    renderControls();
   }
 
   function fillControls(devices) {
@@ -925,7 +1100,7 @@
   setInterval(() => { if (lastIcons.length) renderTray(lastIcons); }, 5000);
 
   /* ---------- go ---------- */
-  loadSlides().then(() => { nextSlide(); setInterval(loadSlides, 3600000); });
+  loadSlides().then(() => { nextSlide(); setInterval(loadSlides, 60000); });
   connect();
   loadAmbient();
   fetch("/mirror/state").then(r => r.json()).then(applyState).catch(() => {});

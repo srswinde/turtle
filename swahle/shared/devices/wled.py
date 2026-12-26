@@ -13,6 +13,7 @@ class WledStrip:
         self.id = device_id
         self._host = host.rstrip("/")
         self._client = client
+        self._options: dict | None = None   # effect/palette names; fixed per firmware
 
     @property
     def _url(self) -> str:
@@ -39,19 +40,58 @@ class WledStrip:
 
     async def state(self) -> dict:
         state = await self._get()
+        seg0 = (state.get("seg") or [{}])[0]
         return {
             "device": self.id,
             "on": bool(state.get("on", False)),
             "color": self._color_from_state(state),
             "brightness": int(state.get("bri", 0)),
+            "fx": int(seg0.get("fx", 0)),
+            "pal": int(seg0.get("pal", 0)),
+            "speed": int(seg0.get("sx", 128)),
+            "intensity": int(seg0.get("ix", 128)),
         }
+
+    async def options(self) -> dict:
+        """Effect and palette names (index = WLED id). Cached: they only
+        change with a firmware update."""
+        if self._options is None:
+            base = f"http://{self._host}/json"
+            fx = await self._client.get(f"{base}/effects", timeout=6.0)
+            pal = await self._client.get(f"{base}/palettes", timeout=6.0)
+            fx.raise_for_status()
+            pal.raise_for_status()
+            self._options = {"effects": fx.json(), "palettes": pal.json()}
+        return self._options
+
+    @staticmethod
+    def _int(name: str, value, lo: int, hi: int) -> int:
+        try:
+            return max(lo, min(hi, int(value)))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{name} must be an integer {lo}-{hi}") from exc
 
     async def toggle(self) -> dict:
         current = await self.state()
         return await self.set(on=not current["on"])
 
     async def set(self, *, on: bool | None = None, color: str | None = None,
-                  brightness: int | None = None, **_ignored) -> dict:
+                  brightness: int | None = None, fx: int | None = None,
+                  pal: int | None = None, speed: int | None = None,
+                  intensity: int | None = None, **_ignored) -> dict:
+        # WLED's stored fade is ~0.7s, which makes every tap read as lag; fade
+        # app-driven changes over 0.2s instead (one-shot, doesn't touch the
+        # device's own setting).
+        tt = {"tt": 2}
+        seg: dict = {}
+        if fx is not None:
+            seg["fx"] = self._int("fx", fx, 0, 255)
+        if pal is not None:
+            seg["pal"] = self._int("pal", pal, 0, 255)
+        if speed is not None:
+            seg["sx"] = self._int("speed", speed, 0, 255)
+        if intensity is not None:
+            seg["ix"] = self._int("intensity", intensity, 0, 255)
         if color is not None:
             if not isinstance(color, str) or len(color) != 7 or not color.startswith("#"):
                 raise ValueError("color must be in #RRGGBB format")
@@ -59,15 +99,24 @@ class WledStrip:
                 r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
             except ValueError as exc:
                 raise ValueError("color must be in #RRGGBB format") from exc
-            await self._post({"seg": [{"col": [[r, g, b]]}]})
+            seg["col"] = [[r, g, b]]
+            # Picking a plain color means "show this color". Without this a
+            # strip left on an effect+palette (e.g. Fire 2012) keeps
+            # shimmering and ignores the color entirely.
+            if fx is None:
+                seg["fx"] = 0
+            if pal is None:
+                seg["pal"] = 0
+        if seg:
+            await self._post({**tt, "seg": [seg]})
         if brightness is not None:
             try:
                 bri = max(0, min(255, int(brightness)))
             except (TypeError, ValueError) as exc:
                 raise ValueError("brightness must be an integer 0-255") from exc
-            await self._post({"bri": bri})
+            await self._post({**tt, "bri": bri})
         if on is not None:
-            await self._post({"on": bool(on)})
+            await self._post({**tt, "on": bool(on)})
         return await self.state()
 
     async def snapshot(self) -> dict:
